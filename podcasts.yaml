@@ -37,7 +37,7 @@ podcasts:
   - nom: "Opensource : La tech, sans bullshit"
   - nom: Histoires d'Entreprises
   - nom: Multinationales
-    cherche: Multinationales France Inter
+    cherche: Multinationales, l'histoire de ces entreprises qui nous gouvernent
   - nom: Le Gratin
     cherche: Le Gratin Pauline Laigneau
   - nom: Ultra Run
@@ -48,7 +48,7 @@ podcasts:
     cherche: L'entreprise de demain Delphine Zanelli
   - nom: L'After Foot
     cherche: L'After Foot RMC
-    filtre: "lundi"   # seulement les émissions du lundi soir
+    filtre: "intégrale.*lundi"   # seulement l'intégrale du lundi soir
     garder: 2
   - nom: Thinkerview
     type: youtube
@@ -60,4 +60,4 @@ reglages:
   jours_conservation: 30 # les fichiers audio plus vieux sont effacés
   modele_whisper: small            # secours sans clé Groq : ajouter faster-whisper à requirements.txt
   modele_transcription: whisper-large-v3-turbo  # transcription rapide Groq
-  modele_claude: claude-haiku-5-5
+  modele_claude: claude-sonnet-5-5

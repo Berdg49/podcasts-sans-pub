@@ -46,6 +46,7 @@ s3 = boto3.client(
 claude = Anthropic()
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"}
 ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
+VERSION = 2  # monter ce chiffre pour faire re-nettoyer les épisodes déjà traités
 
 
 def log(msg: str) -> None:
@@ -198,12 +199,20 @@ def transcribe_fast(path: Path) -> list[tuple[float, float, str]]:
     return out
 
 
-PROMPT = """Voici la transcription horodatée d'un épisode de podcast « {show} ».
-Repère TOUS les passages publicitaires à couper :
-- pubs insérées (souvent au début, au milieu, à la fin, voix et ton différents)
-- sponsors lus par l'animateur (« merci à X de soutenir l'émission », codes promo, offres)
-Garde : le contenu, l'intro, la conclusion, la présentation de l'invité.
-En cas de doute, NE coupe PAS.
+PROMPT = """Tu es un monteur radio. Voici la transcription horodatée d'un épisode du podcast « {show} ».
+Ton travail : trouver TOUT ce qui n'est pas le contenu de l'émission, pour que l'auditeur n'entende AUCUNE pub.
+
+À couper, sans exception :
+- les pubs insérées par l'hébergeur (voix, ton ou sujet qui change d'un coup, souvent en tout début,
+  au milieu et à la fin ; « ce podcast vous est proposé par », jingles d'annonceurs)
+- les sponsors lus par l'animateur, même glissés dans la conversation (« merci à X », « X, c'est… »,
+  « rendez-vous sur », « avec le code », offres, réductions, liens)
+- l'autopromo commerciale : newsletter, formation, offre payante, autre podcast du même label,
+  « abonnez-vous », « laissez 5 étoiles », appels aux dons
+Coupe du premier mot de la pub jusqu'au retour franc au contenu ; mieux vaut couper 2 secondes de trop
+que laisser une pub. Une même émission peut contenir 5 à 15 passages de ce type.
+
+À garder : la conversation, l'intro qui présente l'invité, la conclusion.
 
 Réponds uniquement en JSON : {{"pubs": [{{"debut": secondes, "fin": secondes, "resume": "3 mots"}}]}}
 
@@ -298,8 +307,8 @@ def main() -> None:
             eps = [e for e in eps if re.search(show["filtre"], e["titre"], re.I)]
         garder = show.get("garder", REG["garder"])
         st = state.setdefault(sl, {"items": []})
-        done = {i["guid"] for i in st["items"]}
-        first = not st["items"]
+        done = {i["guid"] for i in st["items"] if i.get("v", 1) >= VERSION}
+        first = not any(i.get("v", 1) >= VERSION for i in st["items"])
         todo = [e for e in eps[: REG["premier_passage"] if first else garder] if e["id"] not in done]
         for ep in reversed(todo):
             log(f"  -> {ep['titre'][:70]}")
@@ -315,7 +324,11 @@ def main() -> None:
                     log(f"     {len(ads)} pub(s) coupée(s), {coupe/60:.1f} min retirées")
                     key = r2_key("audio", sl, hashlib.sha1(ep["id"].encode()).hexdigest()[:16] + ".mp3")
                     s3.upload_file(str(out), BUCKET, key, ExtraArgs={"ContentType": "audio/mpeg"})
-                    st["items"].insert(0, {
+                    for old in [i for i in st["items"] if i["guid"] == ep["id"]]:
+                        st["items"].remove(old)  # ancienne version moins bien nettoyée
+                        if old["cle"] != key:
+                            s3.delete_object(Bucket=BUCKET, Key=old["cle"])
+                    st["items"].insert(0, {"v": VERSION,
                         "guid": ep["id"], "titre": ep["titre"], "description": ep["description"],
                         "date": ep["date"], "url": f"{PUBLIC_BASE}/{key}", "cle": key,
                         "taille": out.stat().st_size, "duree": duree,
