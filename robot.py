@@ -44,7 +44,7 @@ s3 = boto3.client(
     region_name="auto",
 )
 claude = Anthropic()
-UA = {"User-Agent": "Mozilla/5.0 (podcasts-sans-pub perso)"}
+UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"}
 ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
 
 
@@ -214,9 +214,9 @@ Transcription :
 def find_ads(show: str, segs: list[tuple[float, float, str]]) -> list[dict]:
     text = "\n".join(f"[{a:.0f}-{b:.0f}] {t}" for a, b, t in segs)
     msg = claude.messages.create(
-        model=REG["modele_claude"], max_tokens=2000,
+        model=REG["modele_claude"], max_tokens=8000,
         messages=[{"role": "user", "content": PROMPT.format(show=show, text=text)}])
-    raw = msg.content[0].text
+    raw = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
     m = re.search(r"\{.*\}", raw, re.S)
     ads = json.loads(m.group(0)).get("pubs", []) if m else []
     # garde-fou : on ignore toute "pub" de plus de 6 minutes (sûrement une erreur)
