@@ -1,0 +1,5 @@
+anthropic
+boto3
+pyyaml
+requests
+yt-dlp

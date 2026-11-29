@@ -1,0 +1,63 @@
+# Liste des podcasts à nettoyer.
+# Pour en ajouter un : copie un bloc, mets son nom. Sans "rss", le robot cherche le flux tout seul
+# dans l'annuaire Apple Podcasts.
+# type: youtube -> le robot prend l'audio de la chaîne YouTube.
+
+podcasts:
+  - nom: Génération Do It Yourself
+    rss: https://feeds.audiomeans.fr/feed/b4a5ee3a-9230-4f9f-988d-2ae156a2d5a9.xml
+  - nom: Fleurons
+    rss: https://feeds.audiomeans.fr/feed/cca73448-1aad-4dc1-8b0b-0d491b64c768.xml
+  - nom: La Martingale
+    rss: https://feeds.audiomeans.fr/feed/647b907b-5a2f-4a11-94cb-591d604cb1b9.xml
+  - nom: Plantés
+    rss: https://feeds.audiomeans.fr/feed/bc853bb1-da44-4e58-b3eb-9f464d6254d9.xml
+  - nom: Le Rendez-vous E-commerce
+    rss: https://rss.buzzsprout.com/1190564.rss
+  - nom: The Next Big Shit
+    rss: https://anchor.fm/s/ef4ec394/podcast/rss
+  - nom: Finary
+    rss: https://anchor.fm/s/dbb2bc3c/podcast/rss
+  - nom: Silicon Carne
+    rss: https://feed.ausha.co/vVW80F6lQwAm
+  - nom: Parlez-moi d'IA
+    rss: https://cause-commune.fm/feed/podcast/parlez-moi-d-ia
+  - nom: MORDU Glisse et Outdoor
+    rss: https://anchor.fm/s/1159258b8/podcast/rss
+  - nom: TheBoldWay
+    rss: https://feeds.audiomeans.fr/feed/6d4dc5b7-7f85-45f6-82a0-21ce90d45098.xml
+  - nom: La Chapelle Radio
+    cherche: La Chapelle Radio Hugo Bentz   # flux pas encore trouvé : le robot le cherche
+  - nom: Forces Françaises de l'Industrie
+    rss: https://feeds.acast.com/public/shows/6719133d83ac9fccac16d1e4
+  - nom: Sismique
+    rss: https://feeds.acast.com/public/shows/9851446c-d9b9-47a2-99a9-26d0a4968cc3
+  - nom: Face à l'IA
+    rss: https://feed.ausha.co/0v0dDiExQjgz
+  - nom: "Opensource : La tech, sans bullshit"
+  - nom: Histoires d'Entreprises
+  - nom: Multinationales
+    cherche: Multinationales France Inter
+  - nom: Le Gratin
+    cherche: Le Gratin Pauline Laigneau
+  - nom: Ultra Run
+    cherche: Ultra Run podcast trail L'Equipe
+  - nom: 10 Millions d'euros
+    cherche: 10 MILLIONS d'EUROS podcast
+  - nom: L'entreprise de demain
+    cherche: L'entreprise de demain Delphine Zanelli
+  - nom: L'After Foot
+    cherche: L'After Foot RMC
+    filtre: "lundi"   # seulement les émissions du lundi soir
+    garder: 2
+  - nom: Thinkerview
+    type: youtube
+    url: https://www.youtube.com/@thinkerview/videos   # [à vérifier] nom exact de la chaîne
+
+reglages:
+  garder: 5              # épisodes gardés par podcast
+  premier_passage: 1     # au tout premier passage, on ne nettoie que le dernier épisode
+  jours_conservation: 30 # les fichiers audio plus vieux sont effacés
+  modele_whisper: small            # secours sans clé Groq : ajouter faster-whisper à requirements.txt
+  modele_transcription: whisper-large-v3-turbo  # transcription rapide Groq
+  modele_claude: claude-haiku-5-5

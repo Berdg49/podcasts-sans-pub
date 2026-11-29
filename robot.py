@@ -1,0 +1,340 @@
+"""Robot anti-pub : toutes les 15 min, nettoie les nouveaux épisodes et publie des flux privés.
+
+Étapes par épisode :
+  1. télécharger l'audio (flux RSS ou YouTube)
+  2. transcrire avec horodatage (Groq, rapide ; sinon faster-whisper, gratuit mais lent)
+  3. demander à Claude où sont les pubs et les sponsors
+  4. couper ces passages (ffmpeg)
+  5. déposer le MP3 propre et le flux RSS privé sur Cloudflare R2
+"""
+from __future__ import annotations
+
+import email.utils
+import hashlib
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import boto3
+import requests
+import yaml
+from anthropic import Anthropic
+
+ROOT = Path(__file__).parent
+CONFIG = yaml.safe_load((ROOT / "podcasts.yaml").read_text(encoding="utf-8"))
+REG = CONFIG["reglages"]
+
+BUCKET = os.environ["R2_BUCKET"]
+PUBLIC_BASE = os.environ["R2_PUBLIC_URL"].rstrip("/")  # ex. https://pub-xxxx.r2.dev
+SECRET = os.environ["FEED_SECRET"]  # mot secret dans les adresses : personne ne devine tes flux
+
+s3 = boto3.client(
+    "s3",
+    endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
+    aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+    aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+    region_name="auto",
+)
+claude = Anthropic()
+UA = {"User-Agent": "Mozilla/5.0 (podcasts-sans-pub perso)"}
+ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
+
+
+def log(msg: str) -> None:
+    print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
+
+
+def slug(text: str) -> str:
+    text = text.lower()
+    for a, b in {"à": "a", "â": "a", "é": "e", "è": "e", "ê": "e", "ë": "e", "î": "i",
+                 "ï": "i", "ô": "o", "ù": "u", "û": "u", "ç": "c", "'": "-"}.items():
+        text = text.replace(a, b)
+    return re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+
+
+# ---------- mémoire du robot (ce qui est déjà traité), stockée sur R2 ----------
+
+def r2_key(*parts: str) -> str:
+    return "/".join([SECRET, *parts])
+
+
+def load_state() -> dict:
+    try:
+        obj = s3.get_object(Bucket=BUCKET, Key=r2_key("state.json"))
+        return json.loads(obj["Body"].read())
+    except s3.exceptions.NoSuchKey:
+        return {}
+
+
+def save_state(state: dict) -> None:
+    s3.put_object(Bucket=BUCKET, Key=r2_key("state.json"),
+                  Body=json.dumps(state, ensure_ascii=False, indent=1).encode(),
+                  ContentType="application/json")
+
+
+# ---------- trouver les épisodes ----------
+
+def find_rss(show: dict, state: dict) -> str:
+    if show.get("rss"):
+        return show["rss"]
+    cache = state.setdefault("_flux_trouves", {})
+    if show["nom"] in cache:
+        return cache[show["nom"]]
+    r = requests.get("https://itunes.apple.com/search", timeout=30, params={
+        "term": show.get("cherche", show["nom"]), "media": "podcast", "country": "FR", "limit": 5})
+    results = [x for x in r.json().get("results", []) if x.get("feedUrl")]
+    if not results:
+        raise RuntimeError(f"aucun flux trouvé pour {show['nom']}")
+    best = results[0]
+    log(f"  flux trouvé : {best['collectionName']} -> {best['feedUrl']}  [à vérifier]")
+    cache[show["nom"]] = best["feedUrl"]
+    return best["feedUrl"]
+
+
+def episodes_from_rss(url: str) -> tuple[dict, list[dict]]:
+    root = ET.fromstring(requests.get(url, headers=UA, timeout=60).content)
+    ch = root.find("channel")
+    img = ch.find(f"{ITUNES}image")
+    meta = {
+        "titre": ch.findtext("title", ""),
+        "description": ch.findtext("description", ""),
+        "image": img.get("href") if img is not None else (ch.findtext("image/url") or ""),
+    }
+    eps = []
+    for it in ch.findall("item"):
+        enc = it.find("enclosure")
+        if enc is None or not enc.get("url"):
+            continue
+        eps.append({
+            "id": it.findtext("guid") or enc.get("url"),
+            "titre": it.findtext("title", "Sans titre"),
+            "description": it.findtext("description", ""),
+            "date": it.findtext("pubDate", ""),
+            "audio": enc.get("url"),
+            "source": "rss",
+        })
+    return meta, eps  # le plus récent en premier, comme dans tous les flux
+
+
+def episodes_from_youtube(url: str, n: int) -> tuple[dict, list[dict]]:
+    out = subprocess.run(
+        ["yt-dlp", "--flat-playlist", "-J", "--playlist-end", str(n), url],
+        capture_output=True, text=True, check=True).stdout
+    data = json.loads(out)
+    meta = {"titre": data.get("channel") or data.get("title", "YouTube"),
+            "description": "Version audio sans pub de la chaîne YouTube",
+            "image": (data.get("thumbnails") or [{}])[-1].get("url", "")}
+    eps = [{"id": e["id"], "titre": e.get("title", ""), "description": e.get("description") or "",
+            "date": email.utils.formatdate(time.time()), "audio": f"https://www.youtube.com/watch?v={e['id']}",
+            "source": "youtube"} for e in data.get("entries", []) if e.get("id")]
+    return meta, eps
+
+
+# ---------- traitement d'un épisode ----------
+
+def download(ep: dict, folder: Path) -> Path:
+    if ep["source"] == "youtube":
+        subprocess.run(["yt-dlp", "-x", "--audio-format", "mp3", "-o", str(folder / "brut.%(ext)s"),
+                        ep["audio"]], check=True)
+        return folder / "brut.mp3"
+    path = folder / "brut.audio"
+    with requests.get(ep["audio"], headers=UA, stream=True, timeout=120) as r:
+        r.raise_for_status()
+        with open(path, "wb") as f:
+            for chunk in r.iter_content(1 << 20):
+                f.write(chunk)
+    return path
+
+
+_whisper = None
+GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+
+
+def transcribe(path: Path) -> list[tuple[float, float, str]]:
+    """Transforme le son en texte horodaté. Ce texte sert UNIQUEMENT à repérer les pubs :
+    tu écoutes toujours le vrai son d'origine, juste découpé."""
+    if os.environ.get("GROQ_API_KEY"):
+        return transcribe_fast(path)
+    global _whisper
+    if _whisper is None:
+        from faster_whisper import WhisperModel
+        _whisper = WhisperModel(REG["modele_whisper"], device="cpu", compute_type="int8")
+    segments, _ = _whisper.transcribe(str(path), language="fr", vad_filter=True, beam_size=1)
+    return [(s.start, s.end, s.text.strip()) for s in segments]
+
+
+def transcribe_fast(path: Path) -> list[tuple[float, float, str]]:
+    """Transcription rapide (Groq) : ~1 min pour 2 h d'audio. Découpe en morceaux de 20 min
+    pour rester sous la limite de taille des fichiers."""
+    tmp = path.parent / "morceaux"
+    tmp.mkdir(exist_ok=True)
+    chunk = 1200  # secondes
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-ac", "1", "-ar", "16000",
+                    "-b:a", "32k", "-f", "segment", "-segment_time", str(chunk), str(tmp / "m%03d.mp3")], check=True)
+    out = []
+    for i, f in enumerate(sorted(tmp.glob("m*.mp3"))):
+        offset = i * chunk
+        for attempt in range(4):
+            r = requests.post(GROQ_URL, timeout=300,
+                              headers={"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"},
+                              files={"file": (f.name, f.read_bytes(), "audio/mpeg")},
+                              data={"model": REG.get("modele_transcription", "whisper-large-v3-turbo"),
+                                    "language": "fr", "response_format": "verbose_json"})
+            if r.status_code == 429:  # trop de demandes d'un coup : on patiente
+                time.sleep(30 * (attempt + 1))
+                continue
+            r.raise_for_status()
+            break
+        for s in r.json().get("segments", []):
+            out.append((offset + s["start"], offset + s["end"], s["text"].strip()))
+    return out
+
+
+PROMPT = """Voici la transcription horodatée d'un épisode de podcast « {show} ».
+Repère TOUS les passages publicitaires à couper :
+- pubs insérées (souvent au début, au milieu, à la fin, voix et ton différents)
+- sponsors lus par l'animateur (« merci à X de soutenir l'émission », codes promo, offres)
+Garde : le contenu, l'intro, la conclusion, la présentation de l'invité.
+En cas de doute, NE coupe PAS.
+
+Réponds uniquement en JSON : {{"pubs": [{{"debut": secondes, "fin": secondes, "resume": "3 mots"}}]}}
+
+Transcription :
+{text}"""
+
+
+def find_ads(show: str, segs: list[tuple[float, float, str]]) -> list[dict]:
+    text = "\n".join(f"[{a:.0f}-{b:.0f}] {t}" for a, b, t in segs)
+    msg = claude.messages.create(
+        model=REG["modele_claude"], max_tokens=2000,
+        messages=[{"role": "user", "content": PROMPT.format(show=show, text=text)}])
+    raw = msg.content[0].text
+    m = re.search(r"\{.*\}", raw, re.S)
+    ads = json.loads(m.group(0)).get("pubs", []) if m else []
+    # garde-fou : on ignore toute "pub" de plus de 6 minutes (sûrement une erreur)
+    return [a for a in ads if 0 <= float(a["debut"]) < float(a["fin"]) and float(a["fin"]) - float(a["debut"]) <= 360]
+
+
+def cut(src: Path, ads: list[dict], dst: Path) -> float:
+    dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                "-of", "csv=p=0", str(src)], capture_output=True, text=True).stdout)
+    keep, cursor = [], 0.0
+    for a in sorted(ads, key=lambda x: float(x["debut"])):
+        s, e = float(a["debut"]), float(a["fin"])
+        if s > cursor:
+            keep.append((cursor, s))
+        cursor = max(cursor, e)
+    if cursor < dur:
+        keep.append((cursor, dur))
+    sel = "+".join(f"between(t,{s:.2f},{e:.2f})" for s, e in keep) or "1"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
+                    "-af", f"aselect='{sel}',asetpts=N/SR/TB",
+                    "-ac", "1", "-b:a", "64k", str(dst)], check=True)
+    return sum(e - s for s, e in keep)
+
+
+# ---------- flux RSS privé ----------
+
+def write_feed(show_slug: str, meta: dict, items: list[dict]) -> None:
+    esc = html.escape
+    body = "".join(f"""
+  <item>
+    <title>{esc(i['titre'])}</title>
+    <description>{esc(i['description'][:4000])}</description>
+    <guid isPermaLink="false">{esc(i['guid'])}</guid>
+    <pubDate>{esc(i['date'])}</pubDate>
+    <enclosure url="{esc(i['url'])}" length="{i['taille']}" type="audio/mpeg"/>
+    <itunes:duration>{int(i['duree'])}</itunes:duration>
+  </item>""" for i in items)
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+<channel>
+  <title>{esc(meta['titre'])} (sans pub)</title>
+  <description>{esc(meta['description'][:4000])}</description>
+  <link>{PUBLIC_BASE}</link>
+  <language>fr</language>
+  <itunes:block>Yes</itunes:block>
+  <itunes:image href="{esc(meta['image'])}"/>{body}
+</channel>
+</rss>"""
+    s3.put_object(Bucket=BUCKET, Key=r2_key("flux", f"{show_slug}.xml"), Body=xml.encode(),
+                  ContentType="application/rss+xml; charset=utf-8", CacheControl="max-age=300")
+
+
+def cleanup(state: dict) -> None:
+    limit = datetime.now(timezone.utc) - timedelta(days=REG["jours_conservation"])
+    for show_slug, show in state.items():
+        if show_slug.startswith("_"):
+            continue
+        for i in list(show.get("items", [])):
+            if datetime.fromisoformat(i["traite_le"]) < limit:
+                s3.delete_object(Bucket=BUCKET, Key=i["cle"])
+                show["items"].remove(i)
+
+
+def main() -> None:
+    state = load_state()
+    links = []
+    for show in CONFIG["podcasts"]:
+        name, sl = show["nom"], slug(show["nom"])
+        log(f"== {name}")
+        try:
+            if show.get("type") == "youtube":
+                meta, eps = episodes_from_youtube(show["url"], REG["garder"])
+            else:
+                meta, eps = episodes_from_rss(find_rss(show, state))
+        except Exception as e:  # un podcast en panne ne bloque pas les autres
+            log(f"  ERREUR lecture : {e}")
+            continue
+        if show.get("filtre"):  # ex. ne garder que les épisodes du lundi
+            eps = [e for e in eps if re.search(show["filtre"], e["titre"], re.I)]
+        garder = show.get("garder", REG["garder"])
+        st = state.setdefault(sl, {"items": []})
+        done = {i["guid"] for i in st["items"]}
+        first = not st["items"]
+        todo = [e for e in eps[: REG["premier_passage"] if first else garder] if e["id"] not in done]
+        for ep in reversed(todo):
+            log(f"  -> {ep['titre'][:70]}")
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    tmp = Path(tmp)
+                    src = download(ep, tmp)
+                    segs = transcribe(src)
+                    ads = find_ads(name, segs)
+                    out = tmp / "propre.mp3"
+                    duree = cut(src, ads, out)
+                    coupe = sum(float(a["fin"]) - float(a["debut"]) for a in ads)
+                    log(f"     {len(ads)} pub(s) coupée(s), {coupe/60:.1f} min retirées")
+                    key = r2_key("audio", sl, hashlib.sha1(ep["id"].encode()).hexdigest()[:16] + ".mp3")
+                    s3.upload_file(str(out), BUCKET, key, ExtraArgs={"ContentType": "audio/mpeg"})
+                    st["items"].insert(0, {
+                        "guid": ep["id"], "titre": ep["titre"], "description": ep["description"],
+                        "date": ep["date"], "url": f"{PUBLIC_BASE}/{key}", "cle": key,
+                        "taille": out.stat().st_size, "duree": duree,
+                        "pubs": ads, "traite_le": datetime.now(timezone.utc).isoformat()})
+                    save_state(state)  # on sauvegarde après chaque épisode
+            except Exception as e:
+                log(f"     ERREUR : {e}")
+        for old in st["items"][garder:]:  # au-delà de N épisodes : on efface l'audio
+            s3.delete_object(Bucket=BUCKET, Key=old["cle"])
+        st["items"] = st["items"][:garder]
+        write_feed(sl, meta, st["items"])
+        links.append((name, f"{PUBLIC_BASE}/{r2_key('flux', sl + '.xml')}"))
+    cleanup(state)
+    save_state(state)
+    # page récap : la liste de tes flux à coller dans Overcast
+    page = "\n".join(f"{n} : {u}" for n, u in links)
+    s3.put_object(Bucket=BUCKET, Key=r2_key("mes-flux.txt"), Body=page.encode(), ContentType="text/plain; charset=utf-8")
+    log("Terminé.")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
