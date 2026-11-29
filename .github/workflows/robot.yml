@@ -2,7 +2,7 @@ name: Robot anti-pub
 
 on:
   schedule:
-    - cron: "*/15 * * * *"   # toutes les 15 min
+    - cron: "7,22,37,52 * * * *"   # toutes les 15 min (évite les heures pile, encombrées chez GitHub)
   workflow_dispatch: {}      # bouton "Run workflow" pour lancer à la main
 
 concurrency:
