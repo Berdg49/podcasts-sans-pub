@@ -51,8 +51,9 @@ podcasts:
     filtre: "intégrale.*lundi"   # seulement l'intégrale du lundi soir
     garder: 2
   - nom: Thinkerview
-    type: youtube
-    url: https://www.youtube.com/@thinkerview/videos   # [à vérifier] nom exact de la chaîne
+    rss: https://www.thinkerview.com/feed/podcast/   # flux audio officiel, évite le blocage YouTube
+  - nom: Comptoir IA
+    rss: https://feeds.acast.com/public/shows/64d7fb0db4d0da0010a2f09d
 
 reglages:
   garder: 5              # épisodes gardés par podcast
