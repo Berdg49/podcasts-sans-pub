@@ -46,7 +46,7 @@ s3 = boto3.client(
 claude = Anthropic()
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"}
 ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
-VERSION = 3  # monter ce chiffre pour faire re-nettoyer les épisodes déjà traités
+VERSION = 4  # monter ce chiffre pour faire re-nettoyer les épisodes déjà traités
 
 
 def log(msg: str) -> None:
@@ -213,6 +213,9 @@ Coupe du premier mot de la pub jusqu'au retour franc au contenu ; mieux vaut cou
 que laisser une pub. Une même émission peut contenir 5 à 15 passages de ce type.
 
 À garder : la conversation, l'intro qui présente l'invité, la conclusion.
+NE COUPE JAMAIS l'interview elle-même : si l'invité parle de SA propre entreprise, de son livre ou de
+son produit pendant l'échange, c'est du contenu, pas une pub. Ne coupe que les annonces adressées à
+l'auditeur (codes, offres, liens, « rendez-vous sur »), lues hors de la conversation.
 
 Indice précieux : voici la description officielle de l'épisode. Les marques citées comme sponsors,
 partenaires, codes promo ou « merci à » y sont presque toujours lues à l'antenne : cherche chacune
