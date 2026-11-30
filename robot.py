@@ -46,7 +46,7 @@ s3 = boto3.client(
 claude = Anthropic()
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"}
 ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
-VERSION = 2  # monter ce chiffre pour faire re-nettoyer les épisodes déjà traités
+VERSION = 3  # monter ce chiffre pour faire re-nettoyer les épisodes déjà traités
 
 
 def log(msg: str) -> None:
@@ -214,17 +214,23 @@ que laisser une pub. Une même émission peut contenir 5 à 15 passages de ce ty
 
 À garder : la conversation, l'intro qui présente l'invité, la conclusion.
 
+Indice précieux : voici la description officielle de l'épisode. Les marques citées comme sponsors,
+partenaires, codes promo ou « merci à » y sont presque toujours lues à l'antenne : cherche chacune
+d'elles dans la transcription (orthographe approximative possible) et coupe chaque passage où elle est vantée.
+Description :
+{desc}
+
 Réponds uniquement en JSON : {{"pubs": [{{"debut": secondes, "fin": secondes, "resume": "3 mots"}}]}}
 
 Transcription :
 {text}"""
 
 
-def find_ads(show: str, segs: list[tuple[float, float, str]]) -> list[dict]:
+def find_ads(show: str, segs: list[tuple[float, float, str]], desc: str = "") -> list[dict]:
     text = "\n".join(f"[{a:.0f}-{b:.0f}] {t}" for a, b, t in segs)
     msg = claude.messages.create(
         model=REG["modele_claude"], max_tokens=8000,
-        messages=[{"role": "user", "content": PROMPT.format(show=show, text=text)}])
+        messages=[{"role": "user", "content": PROMPT.format(show=show, text=text, desc=re.sub(r"<[^>]+>", " ", html.unescape(desc))[:6000])}])
     raw = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
     m = re.search(r"\{.*\}", raw, re.S)
     ads = json.loads(m.group(0)).get("pubs", []) if m else []
@@ -317,7 +323,7 @@ def main() -> None:
                     tmp = Path(tmp)
                     src = download(ep, tmp)
                     segs = transcribe(src)
-                    ads = find_ads(name, segs)
+                    ads = find_ads(name, segs, ep.get("description", ""))
                     out = tmp / "propre.mp3"
                     duree = cut(src, ads, out)
                     coupe = sum(float(a["fin"]) - float(a["debut"]) for a in ads)
