@@ -120,6 +120,7 @@ def episodes_from_rss(url: str) -> tuple[dict, list[dict]]:
             "description": it.findtext("description", ""),
             "date": it.findtext("pubDate", ""),
             "audio": enc.get("url"),
+            "image": (it.find(f"{ITUNES}image").get("href", "") if it.find(f"{ITUNES}image") is not None else ""),
             "source": "rss",
         })
     return meta, eps  # le plus récent en premier, comme dans tous les flux
@@ -271,6 +272,7 @@ def write_feed(show_slug: str, meta: dict, items: list[dict]) -> None:
     <pubDate>{esc(i['date'])}</pubDate>
     <enclosure url="{esc(i['url'])}" length="{i['taille']}" type="audio/mpeg"/>
     <itunes:duration>{int(i['duree'])}</itunes:duration>
+    <itunes:image href="{esc(i.get('image') or meta['image'])}"/>
   </item>""" for i in items)
     xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
@@ -348,6 +350,10 @@ def main() -> None:
         for old in st["items"][garder:]:  # au-delà de N épisodes : on efface l'audio
             s3.delete_object(Bucket=BUCKET, Key=old["cle"])
         st["items"] = st["items"][:garder]
+        imgs = {e["id"]: e.get("image") for e in eps if e.get("image")}
+        for i in st["items"]:  # pochette propre à chaque épisode, comme sur Spotify
+            if imgs.get(i["guid"]):
+                i["image"] = imgs[i["guid"]]
         write_feed(sl, meta, st["items"])
         links.append((name, f"{PUBLIC_BASE}/{r2_key('flux', sl + '.xml')}"))
     cleanup(state)
