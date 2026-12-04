@@ -55,6 +55,8 @@ podcasts:
     relais_youtube: true   # le Mac dépose l'audio YouTube quand le flux audio est en retard
   - nom: Comptoir IA
     rss: https://feeds.acast.com/public/shows/64d7fb0db4d0da0010a2f09d
+  - nom: Limitless Project
+    rss: https://feeds.captivate.fm/limitless-project/
   - nom: Brandology
     type: relais          # chaîne YouTube seule (@Brandology_strategy) : le Mac dépose l'audio
     relais_youtube: true
