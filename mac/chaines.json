@@ -1,0 +1,6 @@
+[
+  {"slug": "thinkerview", "chaine": "UCQgWpmt02UtJkyO32HGUASQ",
+   "flux_audio": "https://www.thinkerview.com/feed/podcast/", "jours_max": 10, "attente_h": 3, "duree_min_min": 30},
+  {"slug": "brandology", "chaine": "UCChTaQux018mslDq6_Aacxw",
+   "flux_audio": null, "jours_max": 30, "attente_h": 0, "duree_min_min": 10}
+]

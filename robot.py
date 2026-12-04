@@ -375,7 +375,11 @@ def main() -> None:
         name, sl = show["nom"], slug(show["nom"])
         log(f"== {name}")
         try:
-            if show.get("type") == "youtube":
+            if show.get("type") == "relais":  # chaîne YouTube seule : tout vient du Mac
+                meta = {"titre": show["nom"], "description": show.get("description", ""),
+                        "image": show.get("image", "")}
+                eps = []
+            elif show.get("type") == "youtube":
                 meta, eps = episodes_from_youtube(show["url"], REG["garder"])
             else:
                 meta, eps = episodes_from_rss(find_rss(show, state))

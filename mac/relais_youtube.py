@@ -21,7 +21,8 @@ import xml.etree.ElementTree as ET
 
 REPO = "Berdg49/podcasts-sans-pub"
 TAG = "relais-youtube"
-CHAINES = [  # slug du podcast dans le robot, chaîne YouTube, flux audio officiel
+CHAINES_URL = "https://raw.githubusercontent.com/Berdg49/podcasts-sans-pub/main/mac/chaines.json"
+CHAINES = [  # secours si la liste en ligne est illisible
     {"slug": "thinkerview", "chaine": "UCQgWpmt02UtJkyO32HGUASQ",
      "flux_audio": "https://www.thinkerview.com/feed/podcast/"},
 ]
@@ -84,12 +85,21 @@ def main():
     deja = set(DEJA.read_text().split()) if DEJA.exists() else set()
     maintenant = datetime.datetime.now(datetime.timezone.utc)
     token = rel = None
-    for c in CHAINES:
+    try:  # la liste des chaînes vit dans le dépôt : ajouter une chaîne ne demande rien sur le Mac
+        chaines = json.loads(lire(CHAINES_URL))
+    except Exception as e:
+        log(f"liste des chaînes illisible ({e}), liste de secours")
+        chaines = CHAINES
+    for c in chaines:
+        jours_max = c.get("jours_max", JOURS_MAX)
+        attente_h = c.get("attente_h", ATTENTE_H)
+        duree_min = c.get("duree_min_min", DUREE_MIN // 60) * 60
         ns = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015",
               "m": "http://search.yahoo.com/mrss/"}
         yt = ET.fromstring(lire(f"https://www.youtube.com/feeds/videos.xml?channel_id={c['chaine']}"))
         try:
-            audio = [i.findtext("title", "") for i in ET.fromstring(lire(c["flux_audio"])).iter("item")]
+            audio = [i.findtext("title", "") for i in ET.fromstring(lire(c["flux_audio"])).iter("item")] \
+                if c.get("flux_audio") else []
         except Exception as e:
             log(f"{c['slug']} : flux audio illisible ({e}), on continue")
             audio = []
@@ -98,7 +108,7 @@ def main():
             titre = e.findtext("a:title", "", ns)
             pub = datetime.datetime.fromisoformat(e.findtext("a:published", "", ns))
             age_h = (maintenant - pub).total_seconds() / 3600
-            if vid in deja or age_h > JOURS_MAX * 24 or age_h < ATTENTE_H:
+            if vid in deja or age_h > jours_max * 24 or age_h < attente_h:
                 continue
             if any(meme_episode(titre, t) for t in audio):
                 deja.add(vid)
@@ -109,7 +119,7 @@ def main():
             if info.returncode or statut in ("is_live", "is_upcoming"):
                 log(f"{c['slug']} : {titre[:60]} pas encore prêt ({statut or info.stderr.strip()[-120:]})")
                 continue
-            if float(duree or 0) < DUREE_MIN:
+            if float(duree or 0) < duree_min:
                 deja.add(vid)
                 continue
             log(f"{c['slug']} : récupération de « {titre[:70]} »")
