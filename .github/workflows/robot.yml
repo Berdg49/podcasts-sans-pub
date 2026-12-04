@@ -5,6 +5,9 @@ on:
     - cron: "7,22,37,52 * * * *"   # toutes les 15 min (évite les heures pile, encombrées chez GitHub)
   workflow_dispatch: {}      # bouton "Run workflow" pour lancer à la main
 
+permissions:
+  contents: write   # lire et vider la boîte « relais-youtube » remplie par le Mac
+
 concurrency:
   group: robot
   cancel-in-progress: false  # si un passage est encore en cours, le suivant attend
@@ -32,4 +35,5 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL }}
           FEED_SECRET: ${{ secrets.FEED_SECRET }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python robot.py

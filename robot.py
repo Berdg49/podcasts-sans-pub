@@ -140,9 +140,77 @@ def episodes_from_youtube(url: str, n: int) -> tuple[dict, list[dict]]:
     return meta, eps
 
 
+# ---------- relais YouTube : audio déposé par le Mac dans une « release » brouillon (privée) ----------
+
+GH_REPO = os.environ.get("GITHUB_REPOSITORY", "Berdg49/podcasts-sans-pub")
+GH = {"Authorization": f"Bearer {os.environ.get('GITHUB_TOKEN', '')}",
+      "Accept": "application/vnd.github+json"}
+RELAIS_TAG = "relais-youtube"
+
+
+def relais_release() -> dict | None:
+    r = requests.get(f"https://api.github.com/repos/{GH_REPO}/releases?per_page=50", headers=GH, timeout=30)
+    r.raise_for_status()
+    return next((x for x in r.json() if x.get("tag_name") == RELAIS_TAG), None)
+
+
+def episodes_from_relais(show_slug: str) -> list[dict]:
+    """Épisodes déposés par le Mac : <slug>__<id>.mp3 + <slug>__<id>.json (titre, date, image)."""
+    rel = relais_release()
+    if not rel:
+        return []
+    assets = {a["name"]: a for a in rel.get("assets", [])}
+    eps = []
+    for n, a in assets.items():
+        if not (n.startswith(show_slug + "__") and n.endswith(".json")):
+            continue
+        mp3 = assets.get(n[:-5] + ".mp3")
+        if not mp3:
+            continue
+        info = requests.get(a["url"], headers={**GH, "Accept": "application/octet-stream"}, timeout=60).json()
+        eps.append({"id": "yt:" + info["id"], "titre": info["titre"], "description": info.get("description", ""),
+                    "date": info["date"], "audio": mp3["url"], "image": info.get("image", ""),
+                    "source": "relais", "assets": [a["id"], mp3["id"]]})
+    return eps
+
+
+def relais_delete(ep: dict) -> None:
+    for aid in ep.get("assets", []):
+        requests.delete(f"https://api.github.com/repos/{GH_REPO}/releases/assets/{aid}", headers=GH, timeout=30)
+
+
+def mots(titre: str) -> set[str]:
+    t = slug(titre)
+    return {w for w in t.split("-") if len(w) >= 4 and w not in {"direct", "live", "thinkerview"}}
+
+
+def meme_episode(a: str, b: str) -> bool:
+    """Même interview, titre YouTube et titre audio rédigés différemment."""
+    x, y = mots(a), mots(b)
+    return bool(x and y) and len(x & y) / min(len(x), len(y)) >= 0.7
+
+
+def date_ts(d: str) -> float:
+    for f in (email.utils.parsedate_to_datetime, datetime.fromisoformat):
+        try:
+            return f(d).timestamp()
+        except Exception:
+            pass
+    return 0.0
+
+
 # ---------- traitement d'un épisode ----------
 
 def download(ep: dict, folder: Path) -> Path:
+    if ep["source"] == "relais":
+        path = folder / "brut.mp3"
+        with requests.get(ep["audio"], headers={**GH, "Accept": "application/octet-stream"},
+                          stream=True, timeout=300) as r:
+            r.raise_for_status()
+            with open(path, "wb") as f:
+                for chunk in r.iter_content(1 << 20):
+                    f.write(chunk)
+        return path
     if ep["source"] == "youtube":
         subprocess.run(["yt-dlp", "-x", "--audio-format", "mp3", "-o", str(folder / "brut.%(ext)s"),
                         ep["audio"]], check=True)
@@ -314,6 +382,22 @@ def main() -> None:
         except Exception as e:  # un podcast en panne ne bloque pas les autres
             log(f"  ERREUR lecture : {e}")
             continue
+        if show.get("relais_youtube"):  # épisodes sortis sur YouTube avant le flux audio
+            st0 = state.setdefault(sl, {"items": []})
+            try:
+                relais = episodes_from_relais(sl)
+            except Exception as e:
+                log(f"  ERREUR relais : {e}")
+                relais = []
+            deja = [i["titre"] for i in st0["items"]]
+            for r_ep in list(relais):  # déjà publié (par le flux audio ou un passage précédent)
+                if any(meme_episode(r_ep["titre"], t) for t in deja + [e["titre"] for e in eps]):
+                    log(f"  relais inutile, déjà là : {r_ep['titre'][:60]}")
+                    relais_delete(r_ep)
+                    relais.remove(r_ep)
+            relais_titres = [i["titre"] for i in st0["items"] if i.get("source") == "relais"]
+            eps = [e for e in eps if not any(meme_episode(e["titre"], t) for t in relais_titres)]
+            eps = sorted(relais + eps, key=lambda e: date_ts(e["date"]), reverse=True)
         if show.get("filtre"):  # ex. ne garder que les épisodes du lundi
             eps = [e for e in eps if re.search(show["filtre"], e["titre"], re.I)]
         garder = show.get("garder", REG["garder"])
@@ -343,8 +427,11 @@ def main() -> None:
                         "guid": ep["id"], "titre": ep["titre"], "description": ep["description"],
                         "date": ep["date"], "url": f"{PUBLIC_BASE}/{key}", "cle": key,
                         "taille": out.stat().st_size, "duree": duree,
-                        "pubs": ads, "traite_le": datetime.now(timezone.utc).isoformat()})
+                        "pubs": ads, "source": ep["source"],
+                        "traite_le": datetime.now(timezone.utc).isoformat()})
                     save_state(state)  # on sauvegarde après chaque épisode
+                    if ep["source"] == "relais":
+                        relais_delete(ep)
             except Exception as e:
                 log(f"     ERREUR : {e}")
         for old in st["items"][garder:]:  # au-delà de N épisodes : on efface l'audio

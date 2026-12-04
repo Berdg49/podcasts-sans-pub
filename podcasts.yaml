@@ -52,6 +52,7 @@ podcasts:
     garder: 2
   - nom: Thinkerview
     rss: https://www.thinkerview.com/feed/podcast/   # flux audio officiel, évite le blocage YouTube
+    relais_youtube: true   # le Mac dépose l'audio YouTube quand le flux audio est en retard
   - nom: Comptoir IA
     rss: https://feeds.acast.com/public/shows/64d7fb0db4d0da0010a2f09d
 
