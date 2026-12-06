@@ -438,6 +438,9 @@ def main() -> None:
                         relais_delete(ep)
             except Exception as e:
                 log(f"     ERREUR : {e}")
+        # on garde les N plus RÉCENTS par date de sortie (pas les derniers traités) :
+        # sinon un vieil épisode retraité pousse dehors un épisode neuf et efface son audio
+        st["items"].sort(key=lambda i: date_ts(i.get("date", "")), reverse=True)
         for old in st["items"][garder:]:  # au-delà de N épisodes : on efface l'audio
             s3.delete_object(Bucket=BUCKET, Key=old["cle"])
         st["items"] = st["items"][:garder]
