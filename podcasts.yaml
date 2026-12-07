@@ -48,8 +48,7 @@ podcasts:
     cherche: L'entreprise de demain Delphine Zanelli
   - nom: L'After Foot
     cherche: L'After Foot RMC
-    filtre: "intégrale.*lundi"   # seulement l'intégrale du lundi soir
-    garder: 2
+    filtre: "^L.int[ée]grale de L.After Foot"   # seulement l'intégrale du soir (pas Génération After, Top, extraits)
   - nom: Thinkerview
     rss: https://www.thinkerview.com/feed/podcast/   # flux audio officiel, évite le blocage YouTube
     relais_youtube: true   # le Mac dépose l'audio YouTube quand le flux audio est en retard
