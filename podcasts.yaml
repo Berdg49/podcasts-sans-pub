@@ -56,6 +56,10 @@ podcasts:
     rss: https://feeds.acast.com/public/shows/64d7fb0db4d0da0010a2f09d
   - nom: Limitless Project
     rss: https://feeds.captivate.fm/limitless-project/
+  - nom: BILLIONS
+    rss: https://anchor.fm/s/10df53760/podcast/rss   # Guillaume Moubeche
+  - nom: Community Manager
+    rss: https://feeds.acast.com/public/shows/676dcd7e-1fa2-4373-b1c0-3425ff12d95a   # Vincent Malone
   - nom: Brandology
     type: relais          # chaîne YouTube seule (@Brandology_strategy) : le Mac dépose l'audio
     relais_youtube: true
