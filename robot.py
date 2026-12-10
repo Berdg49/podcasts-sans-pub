@@ -263,6 +263,8 @@ def transcribe_fast(path: Path) -> list[tuple[float, float, str]]:
                 continue
             r.raise_for_status()
             break
+        else:  # jamais de bout non transcrit en silence : des pubs resteraient dans l'épisode
+            r.raise_for_status()
         for s in r.json().get("segments", []):
             out.append((offset + s["start"], offset + s["end"], s["text"].strip()))
     return out
@@ -359,8 +361,10 @@ def write_feed(show_slug: str, meta: dict, items: list[dict]) -> None:
 
 def cleanup(state: dict) -> None:
     limit = datetime.now(timezone.utc) - timedelta(days=REG["jours_conservation"])
+    # « historique: true » : on garde tout, sinon chaque épisode serait effacé puis refait en boucle
+    tout_garder = {slug(p["nom"]) for p in CONFIG["podcasts"] if p.get("historique")}
     for show_slug, show in state.items():
-        if show_slug.startswith("_"):
+        if show_slug.startswith("_") or show_slug in tout_garder:
             continue
         for i in list(show.get("items", [])):
             if datetime.fromisoformat(i["traite_le"]) < limit:
@@ -404,12 +408,21 @@ def main() -> None:
             eps = sorted(relais + eps, key=lambda e: date_ts(e["date"]), reverse=True)
         if show.get("filtre"):  # ex. ne garder que les épisodes du lundi
             eps = [e for e in eps if re.search(show["filtre"], e["titre"], re.I)]
-        garder = show.get("garder", REG["garder"])
+        historique = show.get("historique", False)
+        garder = 10_000 if historique else show.get("garder", REG["garder"])
         st = state.setdefault(sl, {"items": []})
         done = {i["guid"] for i in st["items"] if i.get("v", 1) >= VERSION}
         first = not any(i.get("v", 1) >= VERSION for i in st["items"])
-        todo = [e for e in eps[: REG["premier_passage"] if first else garder] if e["id"] not in done]
-        for ep in reversed(todo):
+        if historique:  # tout l'historique, par petits paquets, du plus récent au plus ancien
+            todo = [e for e in eps if e["id"] not in done][: REG.get("historique_par_passage", 4)]
+        else:
+            todo = [e for e in eps[: REG["premier_passage"] if first else garder] if e["id"] not in done]
+            # un épisode plus vieux que les N déjà gardés serait effacé aussitôt, puis refait à chaque passage
+            if len(st["items"]) >= garder:
+                seuil = sorted((date_ts(i.get("date", "")) for i in st["items"]), reverse=True)[garder - 1]
+                todo = [e for e in todo if date_ts(e["date"]) > seuil or e["id"] in {i["guid"] for i in st["items"]}]
+            todo.reverse()
+        for ep in todo:
             log(f"  -> {ep['titre'][:70]}")
             try:
                 with tempfile.TemporaryDirectory() as tmp:

@@ -35,6 +35,7 @@ podcasts:
   - nom: Face à l'IA
     rss: https://feed.ausha.co/0v0dDiExQjgz
   - nom: "Opensource : La tech, sans bullshit"
+    historique: true   # tous les épisodes, gardés pour de bon (pas seulement les 5 derniers)
   - nom: Histoires d'Entreprises
   - nom: Multinationales
     cherche: Multinationales, l'histoire de ces entreprises qui nous gouvernent
@@ -67,6 +68,7 @@ podcasts:
     image: https://yt3.googleusercontent.com/UGL0Rc5xCIwLLu2IiBIPYFzkaxYaQQ_IlHCIXVGPWWpj3-ZQDlx3kW2irLndOzGGsfr_FkV7ayQ=s900-c-k-c0x00ffffff-no-rj
 
 reglages:
+  historique_par_passage: 4  # vieux épisodes nettoyés à chaque passage (podcasts « historique »)
   garder: 5              # épisodes gardés par podcast
   premier_passage: 1     # au tout premier passage, on ne nettoie que le dernier épisode
   jours_conservation: 30 # les fichiers audio plus vieux sont effacés
