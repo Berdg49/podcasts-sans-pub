@@ -179,6 +179,16 @@ def relais_delete(ep: dict) -> None:
         requests.delete(f"https://api.github.com/repos/{GH_REPO}/releases/assets/{aid}", headers=GH, timeout=30)
 
 
+def brancher_relais(show_slug: str, eps: list[dict]) -> None:
+    """Hébergeur qui refuse GitHub : si le Mac a déposé <slug>__<sha1 de l'id>.mp3, on prend ce fichier."""
+    rel = relais_release()
+    assets = {a["name"]: a for a in (rel or {}).get("assets", []) if a.get("state") == "uploaded"}
+    for e in eps:
+        a = assets.get(f"{show_slug}__{hashlib.sha1(e['id'].encode()).hexdigest()[:16]}.mp3")
+        if a:
+            e.update(audio=a["url"], source="relais", assets=[a["id"]])
+
+
 def mots(titre: str) -> set[str]:
     t = slug(titre)
     return {w for w in t.split("-") if len(w) >= 4 and w not in {"direct", "live", "thinkerview"}}
@@ -414,7 +424,13 @@ def main() -> None:
         done = {i["guid"] for i in st["items"] if i.get("v", 1) >= VERSION}
         first = not any(i.get("v", 1) >= VERSION for i in st["items"])
         if historique:  # tout l'historique, par petits paquets, du plus récent au plus ancien
-            todo = [e for e in eps if e["id"] not in done][: REG.get("historique_par_passage", 4)]
+            try:
+                brancher_relais(sl, eps)
+            except Exception as e:
+                log(f"  ERREUR relais : {e}")
+            todo = [e for e in eps if e["id"] not in done]
+            todo.sort(key=lambda e: e["source"] != "relais")  # d'abord ceux déposés par le Mac
+            todo = todo[: REG.get("historique_par_passage", 4)]
         else:
             todo = [e for e in eps[: REG["premier_passage"] if first else garder] if e["id"] not in done]
             # un épisode plus vieux que les N déjà gardés serait effacé aussitôt, puis refait à chaque passage
