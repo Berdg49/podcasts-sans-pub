@@ -61,6 +61,8 @@ podcasts:
     rss: https://anchor.fm/s/10df53760/podcast/rss   # Guillaume Moubeche
   - nom: Community Manager
     rss: https://feeds.acast.com/public/shows/676dcd7e-1fa2-4373-b1c0-3425ff12d95a   # Vincent Malone
+  - nom: Le Panier
+    rss: https://feeds.audiomeans.fr/feed/79fd1032-3732-49a2-8cc5-0d91b31e9b89.xml   # Laurent Kretz
   - nom: Brandology
     type: relais          # chaîne YouTube seule (@Brandology_strategy) : le Mac dépose l'audio
     relais_youtube: true
