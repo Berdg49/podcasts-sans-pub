@@ -324,13 +324,27 @@ Transcription :
 {text}"""
 
 
+def demander_claude(prompt: str) -> str:
+    """Avec CLAUDE_CODE_OAUTH_TOKEN : passe par Claude Code et ton abonnement (0 € en plus).
+    Sinon : clé API Anthropic (payante, facturée à part)."""
+    if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}  # jamais la clé payante
+        r = subprocess.run(["claude", "-p", "--model", REG.get("modele_abonnement", "sonnet"),
+                            "--output-format", "text", "--max-turns", "1"],
+                           input=prompt, capture_output=True, text=True, timeout=900, env=env)
+        if r.returncode != 0:
+            raise RuntimeError(f"Claude (abonnement) : {(r.stderr or r.stdout).strip()[:300]}")
+        return r.stdout
+    msg = claude.messages.create(model=REG["modele_claude"], max_tokens=8000,
+                                 messages=[{"role": "user", "content": prompt}])
+    return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
+
+
 def find_ads(show: str, segs: list[tuple[float, float, str]], desc: str = "") -> list[dict]:
     text = "\n".join(f"[{a:.0f}-{b:.0f}] {t}" for a, b, t in segs)
     prompt = PROMPT.format(show=show, text=text, desc=re.sub(r"<[^>]+>", " ", html.unescape(desc))[:6000])
     for attempt in range(2):  # une réponse illisible : on redemande une fois
-        msg = claude.messages.create(model=REG["modele_claude"], max_tokens=8000,
-                                     messages=[{"role": "user", "content": prompt}])
-        raw = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
+        raw = demander_claude(prompt)
         try:  # lit le premier objet JSON, même s'il y a du texte après
             data, _ = json.JSONDecoder().raw_decode(raw[raw.index("{"):])
             ads = data.get("pubs", [])

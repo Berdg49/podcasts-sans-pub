@@ -76,4 +76,5 @@ reglages:
   max_episodes_jour: 80  # au-delà : alerte (boucle ou coût anormal)
   modele_whisper: small            # secours sans clé Groq : ajouter faster-whisper à requirements.txt
   modele_transcription: whisper-large-v3-turbo  # transcription rapide Groq
-  modele_claude: claude-sonnet-5-5
+  modele_claude: claude-sonnet-5-5   # avec la clé API (payante)
+  modele_abonnement: sonnet          # avec ton abonnement Claude (jeton CLAUDE_CODE_OAUTH_TOKEN)
