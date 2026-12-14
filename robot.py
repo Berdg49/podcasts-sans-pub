@@ -148,9 +148,21 @@ GH_REPO = os.environ.get("GITHUB_REPOSITORY", "Berdg49/podcasts-sans-pub")
 GH = {"Authorization": f"Bearer {os.environ.get('GITHUB_TOKEN', '')}",
       "Accept": "application/vnd.github+json"}
 RELAIS_TAG = "relais-youtube"
+LOCK = threading.RLock()
+
+
+_RELEASE: dict = {}
 
 
 def relais_release() -> dict | None:
+    """Lue une seule fois par passage (30 podcasts la consultent)."""
+    with LOCK:
+        if "r" not in _RELEASE:
+            _RELEASE["r"] = _relais_release()
+        return _RELEASE["r"]
+
+
+def _relais_release() -> dict | None:
     r = requests.get(f"https://api.github.com/repos/{GH_REPO}/releases?per_page=50", headers=GH, timeout=30)
     r.raise_for_status()
     return next((x for x in r.json() if x.get("tag_name") == RELAIS_TAG), None)
@@ -394,7 +406,6 @@ def cleanup(state: dict) -> None:
                 show["items"].remove(i)
 
 
-LOCK = threading.Lock()
 
 
 def preparer(show: dict, state: dict) -> dict | None:
@@ -452,6 +463,10 @@ def preparer(show: dict, state: dict) -> dict | None:
             seuil = sorted((date_ts(i.get("date", "")) for i in st["items"]), reverse=True)[garder - 1]
             todo = [e for e in todo if date_ts(e["date"]) > seuil]
         todo.reverse()
+        try:  # hébergeur qui refuse GitHub (Ausha) : prendre l'audio déposé par le Mac s'il existe
+            brancher_relais(sl, todo)
+        except Exception as e:
+            out.append(f"  ERREUR relais : {e}")
     return {"log": out, "ok": True, "show": show, "name": name, "sl": sl, "meta": meta,
             "eps": eps, "todo": todo, "garder": garder, "st": st}
 
