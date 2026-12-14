@@ -502,11 +502,24 @@ def main() -> None:
     for j in jobs:
         for line in j["log"]:
             log(line)
+    sante = state.setdefault("_sante", {"lecture": {}, "echecs": {}, "jour": "", "episodes_jour": 0})
+    for j in jobs:  # flux illisibles plusieurs fois de suite
+        n = j["show"]["nom"]
+        sante["lecture"][n] = 0 if j["ok"] else sante["lecture"].get(n, 0) + 1
     taches = [(j, ep) for j in jobs if j["ok"] for ep in j["todo"]]
     log(f"{len(taches)} épisode(s) à nettoyer")
     with ThreadPoolExecutor(REG.get("en_parallele", 4)) as pool:  # plusieurs épisodes à la fois
-        for res in pool.map(lambda t: nettoyer(t[0], t[1], state), taches):
+        for (j, ep), res in zip(taches, pool.map(lambda t: nettoyer(t[0], t[1], state), taches)):
             log(res)
+            cle = f"{j['name']} | {ep['titre'][:60]}"
+            if "ERREUR" in res:
+                sante["echecs"][cle] = sante["echecs"].get(cle, 0) + 1
+            else:
+                sante["echecs"].pop(cle, None)
+    aujourdhui = datetime.now(timezone.utc).date().isoformat()
+    if sante["jour"] != aujourdhui:
+        sante["jour"], sante["episodes_jour"] = aujourdhui, 0
+    sante["episodes_jour"] += sum(1 for _ in taches)
     links = []
     for j in jobs:
         if not j["ok"]:
@@ -530,7 +543,21 @@ def main() -> None:
     # page récap : la liste de tes flux
     page = "\n".join(f"{n} : {u}" for n, u in links)
     s3.put_object(Bucket=BUCKET, Key=r2_key("mes-flux.txt"), Body=page.encode(), ContentType="text/plain; charset=utf-8")
+    # ---------- alerte : le passage échoue (GitHub t'envoie un e-mail) seulement si ça déraille ----------
+    alertes = [f"Flux illisible depuis {n} passages : {k}" for k, n in sante["lecture"].items() if n >= 8]
+    alertes += [f"Épisode en échec {n} fois : {k}" for k, n in sante["echecs"].items() if n >= 24]
+    if sante["episodes_jour"] > REG.get("max_episodes_jour", 80):
+        alertes.append(f"{sante['episodes_jour']} épisodes nettoyés aujourd'hui : boucle ou coût anormal ?")
+    nouvelles = [a for a in alertes if a not in sante.get("alertes", [])]
+    sante["alertes"] = alertes
+    save_state(state)
+    s3.put_object(Bucket=BUCKET, Key=r2_key("sante.txt"), ContentType="text/plain; charset=utf-8",
+                  Body=("\n".join(alertes) or "Tout va bien").encode())
     log("Terminé.")
+    if nouvelles:
+        for a in nouvelles:
+            log(f"ALERTE : {a}")
+        return 1
 
 
 if __name__ == "__main__":
