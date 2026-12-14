@@ -522,8 +522,9 @@ def main() -> None:
         for i in st["items"]:  # pochette propre à chaque épisode, comme sur Spotify
             if imgs.get(i["guid"]):
                 i["image"] = imgs[i["guid"]]
-        write_feed(j["sl"], j["meta"], st["items"])
         links.append((j["name"], f"{PUBLIC_BASE}/{r2_key('flux', j['sl'] + '.xml')}"))
+    with ThreadPoolExecutor(8) as pool:  # écrire les 30 flux en même temps
+        list(pool.map(lambda j: write_feed(j["sl"], j["meta"], j["st"]["items"]), [j for j in jobs if j["ok"]]))
     cleanup(state)
     save_state(state)
     # page récap : la liste de tes flux
