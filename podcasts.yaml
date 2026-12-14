@@ -25,6 +25,7 @@ podcasts:
   - nom: MORDU Glisse et Outdoor
     rss: https://anchor.fm/s/1159258b8/podcast/rss
   - nom: TheBoldWay
+    version: 5   # 14 déc : refait avec détection de la langue (épisodes en anglais, sponsor Javry raté)
     rss: https://feeds.audiomeans.fr/feed/6d4dc5b7-7f85-45f6-82a0-21ce90d45098.xml
   - nom: La Chapelle Radio
     cherche: La Chapelle Radio Hugo Bentz   # flux pas encore trouvé : le robot le cherche

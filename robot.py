@@ -281,7 +281,7 @@ def transcribe_fast(path: Path) -> list[tuple[float, float, str]]:
                               headers={"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"},
                               files={"file": (f.name, f.read_bytes(), "audio/mpeg")},
                               data={"model": REG.get("modele_transcription", "whisper-large-v3-turbo"),
-                                    "language": "fr", "response_format": "verbose_json"})
+                                    "response_format": "verbose_json"})  # langue détectée seule (FR ou EN)
             if r.status_code == 429:  # trop de demandes d'un coup : on patiente
                 time.sleep(30 * (attempt + 1))
                 continue
@@ -460,8 +460,11 @@ def preparer(show: dict, state: dict) -> dict | None:
     historique = show.get("historique", False)
     garder = 10_000 if historique else show.get("garder", REG["garder"])
     # « vus » : tout ce qui a déjà été nettoyé, même s'il n'est plus dans le flux. Jamais refait.
-    done = {i["guid"] for i in st["items"] if i.get("v", 1) >= VERSION} | set(st.get("vus", []))
-    first = not done
+    ver = show.get("version", VERSION)  # « version » plus haute dans podcasts.yaml = refaire ce podcast
+    done = {i["guid"] for i in st["items"] if i.get("v", 1) >= ver}
+    if ver <= VERSION:
+        done |= set(st.get("vus", []))
+    first = not st["items"] and not st.get("vus")  # podcast tout neuf : seulement le dernier épisode
     if historique:  # tout l'historique, par petits paquets, du plus récent au plus ancien
         try:
             brancher_relais(sl, eps)
@@ -506,7 +509,7 @@ def nettoyer(job: dict, ep: dict, state: dict) -> str:
                 st["items"].remove(old)  # ancienne version moins bien nettoyée
                 if old["cle"] != key:
                     s3.delete_object(Bucket=BUCKET, Key=old["cle"])
-            st["items"].insert(0, {"v": VERSION,
+            st["items"].insert(0, {"v": job["show"].get("version", VERSION),
                 "guid": ep["id"], "titre": ep["titre"], "description": ep["description"],
                 "date": ep["date"], "url": f"{PUBLIC_BASE}/{key}", "cle": key,
                 "taille": taille, "duree": duree,
