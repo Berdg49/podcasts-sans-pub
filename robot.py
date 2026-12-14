@@ -19,7 +19,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -312,12 +314,18 @@ Transcription :
 
 def find_ads(show: str, segs: list[tuple[float, float, str]], desc: str = "") -> list[dict]:
     text = "\n".join(f"[{a:.0f}-{b:.0f}] {t}" for a, b, t in segs)
-    msg = claude.messages.create(
-        model=REG["modele_claude"], max_tokens=8000,
-        messages=[{"role": "user", "content": PROMPT.format(show=show, text=text, desc=re.sub(r"<[^>]+>", " ", html.unescape(desc))[:6000])}])
-    raw = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
-    m = re.search(r"\{.*\}", raw, re.S)
-    ads = json.loads(m.group(0)).get("pubs", []) if m else []
+    prompt = PROMPT.format(show=show, text=text, desc=re.sub(r"<[^>]+>", " ", html.unescape(desc))[:6000])
+    for attempt in range(2):  # une réponse illisible : on redemande une fois
+        msg = claude.messages.create(model=REG["modele_claude"], max_tokens=8000,
+                                     messages=[{"role": "user", "content": prompt}])
+        raw = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
+        try:  # lit le premier objet JSON, même s'il y a du texte après
+            data, _ = json.JSONDecoder().raw_decode(raw[raw.index("{"):])
+            ads = data.get("pubs", [])
+            break
+        except ValueError:
+            if attempt:
+                raise RuntimeError("réponse de Claude illisible")
     # garde-fou : on ignore toute "pub" de plus de 6 minutes (sûrement une erreur)
     return [a for a in ads if 0 <= float(a["debut"]) < float(a["fin"]) and float(a["fin"]) - float(a["debut"]) <= 360]
 
@@ -370,6 +378,10 @@ def write_feed(show_slug: str, meta: dict, items: list[dict]) -> None:
 
 
 def cleanup(state: dict) -> None:
+    """Désactivé : effacer après 30 jours faisait croire au robot que l'épisode était nouveau,
+    et il le re-nettoyait (et repayait). On garde simplement les N plus récents par podcast."""
+    if not REG.get("jours_conservation"):
+        return
     limit = datetime.now(timezone.utc) - timedelta(days=REG["jours_conservation"])
     # « historique: true » : on garde tout, sinon chaque épisode serait effacé puis refait en boucle
     tout_garder = {slug(p["nom"]) for p in CONFIG["podcasts"] if p.get("historique")}
@@ -382,106 +394,139 @@ def cleanup(state: dict) -> None:
                 show["items"].remove(i)
 
 
+LOCK = threading.Lock()
+
+
+def preparer(show: dict, state: dict) -> dict | None:
+    """Lit le flux d'un podcast et liste les épisodes à nettoyer (rapide, fait en parallèle)."""
+    name, sl = show["nom"], slug(show["nom"])
+    out = [f"== {name}"]
+    try:
+        if show.get("type") == "relais":  # chaîne YouTube seule : tout vient du Mac
+            meta = {"titre": show["nom"], "description": show.get("description", ""),
+                    "image": show.get("image", "")}
+            eps = []
+        elif show.get("type") == "youtube":
+            meta, eps = episodes_from_youtube(show["url"], REG["garder"])
+        else:
+            meta, eps = episodes_from_rss(find_rss(show, state))
+    except Exception as e:  # un podcast en panne ne bloque pas les autres
+        out.append(f"  ERREUR lecture : {e}")
+        return {"log": out, "ok": False, "show": show}
+    with LOCK:
+        st = state.setdefault(sl, {"items": []})
+    if show.get("relais_youtube"):  # épisodes sortis sur YouTube avant le flux audio
+        try:
+            relais = episodes_from_relais(sl)
+        except Exception as e:
+            out.append(f"  ERREUR relais : {e}")
+            relais = []
+        deja = [i["titre"] for i in st["items"]]
+        for r_ep in list(relais):  # déjà publié (par le flux audio ou un passage précédent)
+            if any(meme_episode(r_ep["titre"], t) for t in deja + [e["titre"] for e in eps]):
+                out.append(f"  relais inutile, déjà là : {r_ep['titre'][:60]}")
+                relais_delete(r_ep)
+                relais.remove(r_ep)
+        relais_titres = [i["titre"] for i in st["items"] if i.get("source") == "relais"]
+        eps = [e for e in eps if not any(meme_episode(e["titre"], t) for t in relais_titres)]
+        eps = sorted(relais + eps, key=lambda e: date_ts(e["date"]), reverse=True)
+    if show.get("filtre"):  # ex. ne garder que les épisodes du lundi
+        eps = [e for e in eps if re.search(show["filtre"], e["titre"], re.I)]
+    historique = show.get("historique", False)
+    garder = 10_000 if historique else show.get("garder", REG["garder"])
+    # « vus » : tout ce qui a déjà été nettoyé, même s'il n'est plus dans le flux. Jamais refait.
+    done = {i["guid"] for i in st["items"] if i.get("v", 1) >= VERSION} | set(st.get("vus", []))
+    first = not done
+    if historique:  # tout l'historique, par petits paquets, du plus récent au plus ancien
+        try:
+            brancher_relais(sl, eps)
+        except Exception as e:
+            out.append(f"  ERREUR relais : {e}")
+        todo = [e for e in eps if e["id"] not in done]
+        todo.sort(key=lambda e: e["source"] != "relais")  # d'abord ceux déposés par le Mac
+        todo = todo[: REG.get("historique_par_passage", 4)]
+    else:
+        todo = [e for e in eps[: REG["premier_passage"] if first else garder] if e["id"] not in done]
+        # un épisode plus vieux que les N déjà gardés serait effacé aussitôt, puis refait à chaque passage
+        if len(st["items"]) >= garder:
+            seuil = sorted((date_ts(i.get("date", "")) for i in st["items"]), reverse=True)[garder - 1]
+            todo = [e for e in todo if date_ts(e["date"]) > seuil]
+        todo.reverse()
+    return {"log": out, "ok": True, "show": show, "name": name, "sl": sl, "meta": meta,
+            "eps": eps, "todo": todo, "garder": garder, "st": st}
+
+
+def nettoyer(job: dict, ep: dict, state: dict) -> str:
+    """Un épisode : télécharger, transcrire, trouver les pubs, couper, déposer."""
+    name, sl, st = job["name"], job["sl"], job["st"]
+    titre = f"{name[:20]} | {ep['titre'][:60]}"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            src = download(ep, tmp)
+            segs = transcribe(src)
+            ads = find_ads(name, segs, ep.get("description", ""))
+            out = tmp / "propre.mp3"
+            duree = cut(src, ads, out)
+            coupe = sum(float(a["fin"]) - float(a["debut"]) for a in ads)
+            key = r2_key("audio", sl, hashlib.sha1(ep["id"].encode()).hexdigest()[:16] + ".mp3")
+            s3.upload_file(str(out), BUCKET, key, ExtraArgs={"ContentType": "audio/mpeg"})
+            taille = out.stat().st_size
+        with LOCK:
+            for old in [i for i in st["items"] if i["guid"] == ep["id"]]:
+                st["items"].remove(old)  # ancienne version moins bien nettoyée
+                if old["cle"] != key:
+                    s3.delete_object(Bucket=BUCKET, Key=old["cle"])
+            st["items"].insert(0, {"v": VERSION,
+                "guid": ep["id"], "titre": ep["titre"], "description": ep["description"],
+                "date": ep["date"], "url": f"{PUBLIC_BASE}/{key}", "cle": key,
+                "taille": taille, "duree": duree,
+                "pubs": ads, "source": ep["source"],
+                "traite_le": datetime.now(timezone.utc).isoformat()})
+            vus = st.setdefault("vus", [])
+            if ep["id"] not in vus:
+                vus.append(ep["id"])
+                del vus[:-1000]
+            save_state(state)  # on sauvegarde après chaque épisode
+        if ep["source"] == "relais":
+            relais_delete(ep)
+        return f"  -> {titre}\n     {len(ads)} pub(s) coupée(s), {coupe/60:.1f} min retirées"
+    except Exception as e:
+        return f"  -> {titre}\n     ERREUR : {e}"
+
+
 def main() -> None:
     state = load_state()
+    with ThreadPoolExecutor(8) as pool:  # lire les 30 flux en même temps
+        jobs = list(pool.map(lambda sh: preparer(sh, state), CONFIG["podcasts"]))
+    for j in jobs:
+        for line in j["log"]:
+            log(line)
+    taches = [(j, ep) for j in jobs if j["ok"] for ep in j["todo"]]
+    log(f"{len(taches)} épisode(s) à nettoyer")
+    with ThreadPoolExecutor(REG.get("en_parallele", 4)) as pool:  # plusieurs épisodes à la fois
+        for res in pool.map(lambda t: nettoyer(t[0], t[1], state), taches):
+            log(res)
     links = []
-    for show in CONFIG["podcasts"]:
-        name, sl = show["nom"], slug(show["nom"])
-        log(f"== {name}")
-        try:
-            if show.get("type") == "relais":  # chaîne YouTube seule : tout vient du Mac
-                meta = {"titre": show["nom"], "description": show.get("description", ""),
-                        "image": show.get("image", "")}
-                eps = []
-            elif show.get("type") == "youtube":
-                meta, eps = episodes_from_youtube(show["url"], REG["garder"])
-            else:
-                meta, eps = episodes_from_rss(find_rss(show, state))
-        except Exception as e:  # un podcast en panne ne bloque pas les autres
-            log(f"  ERREUR lecture : {e}")
+    for j in jobs:
+        if not j["ok"]:
             continue
-        if show.get("relais_youtube"):  # épisodes sortis sur YouTube avant le flux audio
-            st0 = state.setdefault(sl, {"items": []})
-            try:
-                relais = episodes_from_relais(sl)
-            except Exception as e:
-                log(f"  ERREUR relais : {e}")
-                relais = []
-            deja = [i["titre"] for i in st0["items"]]
-            for r_ep in list(relais):  # déjà publié (par le flux audio ou un passage précédent)
-                if any(meme_episode(r_ep["titre"], t) for t in deja + [e["titre"] for e in eps]):
-                    log(f"  relais inutile, déjà là : {r_ep['titre'][:60]}")
-                    relais_delete(r_ep)
-                    relais.remove(r_ep)
-            relais_titres = [i["titre"] for i in st0["items"] if i.get("source") == "relais"]
-            eps = [e for e in eps if not any(meme_episode(e["titre"], t) for t in relais_titres)]
-            eps = sorted(relais + eps, key=lambda e: date_ts(e["date"]), reverse=True)
-        if show.get("filtre"):  # ex. ne garder que les épisodes du lundi
-            eps = [e for e in eps if re.search(show["filtre"], e["titre"], re.I)]
-        historique = show.get("historique", False)
-        garder = 10_000 if historique else show.get("garder", REG["garder"])
-        st = state.setdefault(sl, {"items": []})
-        done = {i["guid"] for i in st["items"] if i.get("v", 1) >= VERSION}
-        first = not any(i.get("v", 1) >= VERSION for i in st["items"])
-        if historique:  # tout l'historique, par petits paquets, du plus récent au plus ancien
-            try:
-                brancher_relais(sl, eps)
-            except Exception as e:
-                log(f"  ERREUR relais : {e}")
-            todo = [e for e in eps if e["id"] not in done]
-            todo.sort(key=lambda e: e["source"] != "relais")  # d'abord ceux déposés par le Mac
-            todo = todo[: REG.get("historique_par_passage", 4)]
-        else:
-            todo = [e for e in eps[: REG["premier_passage"] if first else garder] if e["id"] not in done]
-            # un épisode plus vieux que les N déjà gardés serait effacé aussitôt, puis refait à chaque passage
-            if len(st["items"]) >= garder:
-                seuil = sorted((date_ts(i.get("date", "")) for i in st["items"]), reverse=True)[garder - 1]
-                todo = [e for e in todo if date_ts(e["date"]) > seuil or e["id"] in {i["guid"] for i in st["items"]}]
-            todo.reverse()
-        for ep in todo:
-            log(f"  -> {ep['titre'][:70]}")
-            try:
-                with tempfile.TemporaryDirectory() as tmp:
-                    tmp = Path(tmp)
-                    src = download(ep, tmp)
-                    segs = transcribe(src)
-                    ads = find_ads(name, segs, ep.get("description", ""))
-                    out = tmp / "propre.mp3"
-                    duree = cut(src, ads, out)
-                    coupe = sum(float(a["fin"]) - float(a["debut"]) for a in ads)
-                    log(f"     {len(ads)} pub(s) coupée(s), {coupe/60:.1f} min retirées")
-                    key = r2_key("audio", sl, hashlib.sha1(ep["id"].encode()).hexdigest()[:16] + ".mp3")
-                    s3.upload_file(str(out), BUCKET, key, ExtraArgs={"ContentType": "audio/mpeg"})
-                    for old in [i for i in st["items"] if i["guid"] == ep["id"]]:
-                        st["items"].remove(old)  # ancienne version moins bien nettoyée
-                        if old["cle"] != key:
-                            s3.delete_object(Bucket=BUCKET, Key=old["cle"])
-                    st["items"].insert(0, {"v": VERSION,
-                        "guid": ep["id"], "titre": ep["titre"], "description": ep["description"],
-                        "date": ep["date"], "url": f"{PUBLIC_BASE}/{key}", "cle": key,
-                        "taille": out.stat().st_size, "duree": duree,
-                        "pubs": ads, "source": ep["source"],
-                        "traite_le": datetime.now(timezone.utc).isoformat()})
-                    save_state(state)  # on sauvegarde après chaque épisode
-                    if ep["source"] == "relais":
-                        relais_delete(ep)
-            except Exception as e:
-                log(f"     ERREUR : {e}")
+        st, garder = j["st"], j["garder"]
         # on garde les N plus RÉCENTS par date de sortie (pas les derniers traités) :
         # sinon un vieil épisode retraité pousse dehors un épisode neuf et efface son audio
         st["items"].sort(key=lambda i: date_ts(i.get("date", "")), reverse=True)
         for old in st["items"][garder:]:  # au-delà de N épisodes : on efface l'audio
             s3.delete_object(Bucket=BUCKET, Key=old["cle"])
         st["items"] = st["items"][:garder]
-        imgs = {e["id"]: e.get("image") for e in eps if e.get("image")}
+        imgs = {e["id"]: e.get("image") for e in j["eps"] if e.get("image")}
         for i in st["items"]:  # pochette propre à chaque épisode, comme sur Spotify
             if imgs.get(i["guid"]):
                 i["image"] = imgs[i["guid"]]
-        write_feed(sl, meta, st["items"])
-        links.append((name, f"{PUBLIC_BASE}/{r2_key('flux', sl + '.xml')}"))
+        write_feed(j["sl"], j["meta"], st["items"])
+        links.append((j["name"], f"{PUBLIC_BASE}/{r2_key('flux', j['sl'] + '.xml')}"))
     cleanup(state)
     save_state(state)
-    # page récap : la liste de tes flux à coller dans Overcast
+    # page récap : la liste de tes flux
     page = "\n".join(f"{n} : {u}" for n, u in links)
     s3.put_object(Bucket=BUCKET, Key=r2_key("mes-flux.txt"), Body=page.encode(), ContentType="text/plain; charset=utf-8")
     log("Terminé.")

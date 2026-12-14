@@ -37,8 +37,6 @@ podcasts:
   - nom: "Opensource : La tech, sans bullshit"
     historique: true   # tous les épisodes, gardés pour de bon (pas seulement les 5 derniers)
   - nom: Histoires d'Entreprises
-  - nom: Multinationales
-    cherche: Multinationales, l'histoire de ces entreprises qui nous gouvernent
   - nom: Le Gratin
     cherche: Le Gratin Pauline Laigneau
   - nom: Ultra Run
@@ -73,7 +71,8 @@ reglages:
   historique_par_passage: 4  # vieux épisodes nettoyés à chaque passage (podcasts « historique »)
   garder: 5              # épisodes gardés par podcast
   premier_passage: 1     # au tout premier passage, on ne nettoie que le dernier épisode
-  jours_conservation: 30 # les fichiers audio plus vieux sont effacés
+  jours_conservation: 0  # 0 = on n'efface plus après X jours (sinon le robot refaisait les vieux épisodes)
+  en_parallele: 4        # épisodes nettoyés en même temps
   modele_whisper: small            # secours sans clé Groq : ajouter faster-whisper à requirements.txt
   modele_transcription: whisper-large-v3-turbo  # transcription rapide Groq
   modele_claude: claude-sonnet-5-5
