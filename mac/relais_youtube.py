@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Relais YouTube -> robot anti-pub (dépôt Berdg49/podcasts-sans-pub).
 
-Tourne sur le Mac de Bertrand chaque heure (launchd). YouTube bloque les serveurs
+Tourne sur le Mac de Bertrand toutes les 15 min (launchd). YouTube bloque les serveurs
 GitHub, pas une box perso. Pour Thinkerview : si une vidéo est sortie sur YouTube
 mais pas encore dans le flux audio officiel, le Mac récupère l'audio et le dépose
 dans la release brouillon « relais-youtube ». Le robot le nettoie, le publie, puis efface.
+Ausha refuse souvent GitHub : le Mac dépose aussi les épisodes Ausha récents
+(<slug>__<sha1 du guid>.mp3), que le robot prend à la place du lien Ausha.
 """
 import datetime
 import email.utils
+import hashlib
 import json
 import os
 import pathlib
@@ -15,13 +18,18 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 
 REPO = "Berdg49/podcasts-sans-pub"
 TAG = "relais-youtube"
 CHAINES_URL = "https://raw.githubusercontent.com/Berdg49/podcasts-sans-pub/main/mac/chaines.json"
+AUSHA_URL = "https://raw.githubusercontent.com/Berdg49/podcasts-sans-pub/main/mac/ausha.json"
+AUSHA_JOURS = 3         # épisodes Ausha sortis depuis moins de 3 jours
+AUSHA_GARDE_H = 48      # un dépôt Ausha que le robot n'a pas pris en 48 h est retiré de la boîte
 CHAINES = [  # secours si la liste en ligne est illisible
     {"slug": "thinkerview", "chaine": "UCQgWpmt02UtJkyO32HGUASQ",
      "flux_audio": "https://www.thinkerview.com/feed/podcast/"},
@@ -44,7 +52,13 @@ def log(msg):
 
 
 def lire(url):
-    return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60).read()
+    for essai in range(3):  # au réveil du Mac, le Wi-Fi n'est pas encore prêt : on réessaie 1 min après
+        try:
+            return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60).read()
+        except urllib.error.URLError as e:
+            if essai == 2 or isinstance(e, urllib.error.HTTPError):
+                raise
+            time.sleep(60)
 
 
 def mots(titre):
@@ -81,8 +95,68 @@ def deposer(token, rel, chemin, ctype):
     api(url, token, data=chemin.read_bytes(), method="POST", ctype=ctype)
 
 
+def ausha(token, rel):
+    """Dépose les épisodes Ausha récents que GitHub n'arrive pas à télécharger."""
+    try:
+        flux = json.loads(lire(AUSHA_URL))
+    except Exception as e:
+        log(f"liste Ausha illisible ({e})")
+        return token, rel
+    maintenant = datetime.datetime.now(datetime.timezone.utc)
+    for p in flux:
+        try:
+            items = ET.fromstring(lire(p["rss"])).iter("item")
+        except Exception as e:
+            log(f"{p['slug']} : flux Ausha illisible ({e})")
+            continue
+        for it in items:
+            enc = it.find("enclosure")
+            if enc is None or not enc.get("url"):
+                continue
+            try:
+                age_h = (maintenant - email.utils.parsedate_to_datetime(it.findtext("pubDate", ""))).total_seconds() / 3600
+            except Exception:
+                continue
+            if age_h > AUSHA_JOURS * 24:
+                continue
+            guid = it.findtext("guid") or enc.get("url")
+            nom = f"{p['slug']}__{hashlib.sha1(guid.encode()).hexdigest()[:16]}"
+            if nom in deja_ausha:
+                continue
+            token = token or gh_token()
+            rel = rel or boite(token)
+            if any(a["name"] == nom + ".mp3" for a in rel.get("assets", [])):
+                deja_ausha.add(nom)
+                continue
+            log(f"{p['slug']} (Ausha) : récupération de « {it.findtext('title', '')[:70]} »")
+            with tempfile.TemporaryDirectory() as tmp:
+                mp3 = pathlib.Path(tmp) / (nom + ".mp3")
+                subprocess.run(["curl", "-sSfL", "--retry", "3", "--max-time", "1800", "-o", str(mp3),
+                                enc.get("url")], check=True)
+                deposer(token, rel, mp3, "audio/mpeg")
+                taille = mp3.stat().st_size // 1_000_000
+            deja_ausha.add(nom)
+            DEJA.write_text("\n".join(sorted(deja | deja_ausha)))
+            log(f"{p['slug']} (Ausha) : déposé ({taille} Mo)")
+    # ménage : un dépôt Ausha jamais pris par le robot (épisode déjà nettoyé autrement) ne reste pas
+    if rel:
+        slugs = tuple(p["slug"] + "__" for p in flux)
+        for a in api(f"https://api.github.com/repos/{REPO}/releases/{rel['id']}/assets?per_page=100", token):
+            cree = datetime.datetime.fromisoformat(a["created_at"].replace("Z", "+00:00"))
+            if a["name"].startswith(slugs) and (maintenant - cree).total_seconds() > AUSHA_GARDE_H * 3600:
+                api(f"https://api.github.com/repos/{REPO}/releases/assets/{a['id']}", token, method="DELETE")
+                log(f"ménage : {a['name']} retiré de la boîte (pas pris en {AUSHA_GARDE_H} h)")
+    return token, rel
+
+
+deja: set = set()
+deja_ausha: set = set()
+
+
 def main():
-    deja = set(DEJA.read_text().split()) if DEJA.exists() else set()
+    tout = set(DEJA.read_text().split()) if DEJA.exists() else set()
+    deja.update(x for x in tout if "__" not in x)
+    deja_ausha.update(x for x in tout if "__" in x)
     maintenant = datetime.datetime.now(datetime.timezone.utc)
     token = rel = None
     try:  # la liste des chaînes vit dans le dépôt : ajouter une chaîne ne demande rien sur le Mac
@@ -139,14 +213,17 @@ def main():
                 deposer(token, rel, meta, "application/json")  # en dernier : le robot attend les deux
                 taille = mp3.stat().st_size // 1_000_000
             deja.add(vid)
-            DEJA.write_text("\n".join(sorted(deja)))
+            DEJA.write_text("\n".join(sorted(deja | deja_ausha)))
             log(f"{c['slug']} : déposé ({taille} Mo)")
-    DEJA.write_text("\n".join(sorted(deja)))
+    DEJA.write_text("\n".join(sorted(deja | deja_ausha)))
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception as exc:
-        log(f"ERREUR : {exc}")
-        sys.exit(1)
+    erreur = False
+    for etape in (main, lambda: ausha(None, None)):  # une panne YouTube ne bloque pas Ausha, et inversement
+        try:
+            etape()
+        except Exception as exc:
+            log(f"ERREUR : {exc}")
+            erreur = True
+    sys.exit(1 if erreur else 0)
