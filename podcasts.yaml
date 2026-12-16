@@ -62,6 +62,8 @@ podcasts:
     rss: https://feeds.acast.com/public/shows/676dcd7e-1fa2-4373-b1c0-3425ff12d95a   # Vincent Malone
   - nom: Le Panier
     rss: https://feeds.audiomeans.fr/feed/79fd1032-3732-49a2-8cc5-0d91b31e9b89.xml   # Laurent Kretz
+  - nom: A la French
+    rss: https://feeds.acast.com/public/shows/6966aba40b081bb8b92e4a16   # Mehdi Medjaoui, Jean-Baptiste Kempf, Steeve Morin
   - nom: Brandology
     type: relais          # chaîne YouTube seule (@Brandology_strategy) : le Mac dépose l'audio
     relais_youtube: true
