@@ -91,8 +91,22 @@ def boite(token):
 
 
 def deposer(token, rel, chemin, ctype):
-    url = f"https://uploads.github.com/repos/{REPO}/releases/{rel['id']}/assets?name={chemin.name}"
-    api(url, token, data=chemin.read_bytes(), method="POST", ctype=ctype)
+    if ctype == "audio/mpeg":  # mono 64k, comme la sortie du robot : 2 fois plus léger, envoi 2 fois plus court
+        leger = chemin.with_name("leger_" + chemin.name)
+        if subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(chemin), "-ac", "1", "-b:a", "64k",
+                           str(leger)]).returncode == 0 and leger.stat().st_size < chemin.stat().st_size:
+            leger.replace(chemin)
+    for essai in range(3):  # coupure réseau ou Mac qui s'endort : on reprend
+        try:
+            for a in api(f"https://api.github.com/repos/{REPO}/releases/{rel['id']}/assets?per_page=100", token):
+                if a["name"] == chemin.name:  # reste d'un envoi coupé : on le retire avant de renvoyer
+                    api(f"https://api.github.com/repos/{REPO}/releases/assets/{a['id']}", token, method="DELETE")
+            url = f"https://uploads.github.com/repos/{REPO}/releases/{rel['id']}/assets?name={chemin.name}"
+            return api(url, token, data=chemin.read_bytes(), method="POST", ctype=ctype)
+        except Exception:
+            if essai == 2:
+                raise
+            time.sleep(60)
 
 
 def ausha(token, rel):
@@ -219,6 +233,8 @@ def main():
 
 
 if __name__ == "__main__":
+    # le Mac ne s'endort pas pendant un envoi (seulement le temps du script)
+    subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
     erreur = False
     for etape in (main, lambda: ausha(None, None)):  # une panne YouTube ne bloque pas Ausha, et inversement
         try:
