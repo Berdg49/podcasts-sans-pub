@@ -109,6 +109,59 @@ def deposer(token, rel, chemin, ctype):
             time.sleep(60)
 
 
+def ytdlp(*args):
+    # lang=fr : sinon YouTube traduit certains titres et on ne reconnaît plus l'épisode
+    r = subprocess.run(["yt-dlp", "--extractor-args", "youtube:lang=fr", *args], capture_output=True, text=True)
+    if r.returncode and not r.stdout.strip():
+        raise RuntimeError(r.stderr.strip()[-200:])
+    return r.stdout
+
+
+def videos_rss(chaine):
+    ns = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015",
+          "m": "http://search.yahoo.com/mrss/"}
+    yt = ET.fromstring(lire(f"https://www.youtube.com/feeds/videos.xml?channel_id={chaine}"))
+    return [{"id": e.findtext("yt:videoId", "", ns), "titre": e.findtext("a:title", "", ns),
+             "pub": datetime.datetime.fromisoformat(e.findtext("a:published", "", ns)),
+             "description": e.findtext("m:group/m:description", "", ns) or ""} for e in yt.findall("a:entry", ns)]
+
+
+def videos_page(chaine):
+    """Plan B : lire la page de la chaîne quand YouTube coupe sa liste RSS (erreur 503)."""
+    ids, erreurs = [], []
+    for onglet in ("streams", "videos"):
+        try:
+            ids += ytdlp("--flat-playlist", "--playlist-end", "6", "--print", "%(id)s",
+                         f"https://www.youtube.com/channel/{chaine}/{onglet}").split()
+        except RuntimeError as e:  # une chaîne sans direct n'a pas d'onglet « streams »
+            erreurs.append(str(e))
+    if not ids:
+        raise RuntimeError(" / ".join(erreurs) or "page de chaîne vide")
+    sortie = []
+    for vid in dict.fromkeys(ids):
+        if vid in deja:
+            continue
+        try:
+            d = json.loads(ytdlp("--skip-download", "--print",
+                                 "%(.{id,title,timestamp,release_timestamp,description})j",
+                                 f"https://www.youtube.com/watch?v={vid}"))
+        except (RuntimeError, ValueError):
+            continue  # direct annoncé mais pas commencé, ou vidéo réservée aux membres
+        ts = d.get("timestamp") or d.get("release_timestamp")
+        if ts:
+            sortie.append({"id": vid, "titre": d.get("title") or "", "description": d.get("description") or "",
+                           "pub": datetime.datetime.fromtimestamp(ts, datetime.timezone.utc)})
+    return sortie
+
+
+def videos(c):
+    try:
+        return videos_rss(c["chaine"])
+    except Exception as e:
+        log(f"{c['slug']} : liste RSS YouTube en panne ({e}), je lis la page de la chaîne")
+        return videos_page(c["chaine"])
+
+
 def ausha(token, rel):
     """Dépose les épisodes Ausha récents que GitHub n'arrive pas à télécharger."""
     try:
@@ -173,6 +226,7 @@ def main():
     deja_ausha.update(x for x in tout if "__" in x)
     maintenant = datetime.datetime.now(datetime.timezone.utc)
     token = rel = None
+    echec = False
     try:  # la liste des chaînes vit dans le dépôt : ajouter une chaîne ne demande rien sur le Mac
         chaines = json.loads(lire(CHAINES_URL))
     except Exception as e:
@@ -182,21 +236,25 @@ def main():
         jours_max = c.get("jours_max", JOURS_MAX)
         attente_h = c.get("attente_h", ATTENTE_H)
         duree_min = c.get("duree_min_min", DUREE_MIN // 60) * 60
-        ns = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015",
-              "m": "http://search.yahoo.com/mrss/"}
-        yt = ET.fromstring(lire(f"https://www.youtube.com/feeds/videos.xml?channel_id={c['chaine']}"))
+        try:  # une chaîne en panne ne bloque pas les autres
+            liste = videos(c)
+        except Exception as e:
+            log(f"ERREUR : {c['slug']} : aucune liste de vidéos ({e})")
+            echec = True
+            continue
         try:
             audio = [i.findtext("title", "") for i in ET.fromstring(lire(c["flux_audio"])).iter("item")] \
                 if c.get("flux_audio") else []
         except Exception as e:
             log(f"{c['slug']} : flux audio illisible ({e}), on continue")
             audio = []
-        for e in yt.findall("a:entry", ns):
-            vid = e.findtext("yt:videoId", "", ns)
-            titre = e.findtext("a:title", "", ns)
-            pub = datetime.datetime.fromisoformat(e.findtext("a:published", "", ns))
+        for v in liste:
+            vid, titre, pub = v["id"], v["titre"], v["pub"]
             age_h = (maintenant - pub).total_seconds() / 3600
-            if vid in deja or age_h > jours_max * 24 or age_h < attente_h:
+            if age_h > jours_max * 24:
+                deja.add(vid)  # trop vieux : ne plus jamais le regarder
+                continue
+            if vid in deja or age_h < attente_h:
                 continue
             if any(meme_episode(titre, t) for t in audio):
                 deja.add(vid)
@@ -204,7 +262,7 @@ def main():
             info = subprocess.run(["yt-dlp", "--print", "%(duration)s|%(live_status)s", "--skip-download",
                                    f"https://www.youtube.com/watch?v={vid}"], capture_output=True, text=True)
             duree, _, statut = info.stdout.strip().partition("|")
-            if info.returncode or statut in ("is_live", "is_upcoming"):
+            if info.returncode or statut in ("is_live", "is_upcoming", "post_live"):
                 log(f"{c['slug']} : {titre[:60]} pas encore prêt ({statut or info.stderr.strip()[-120:]})")
                 continue
             if float(duree or 0) < duree_min:
@@ -219,7 +277,7 @@ def main():
                 meta = base.with_suffix(".json")
                 meta.write_text(json.dumps({
                     "id": vid, "titre": titre, "date": email.utils.format_datetime(pub),
-                    "description": (e.findtext("m:group/m:description", "", ns) or "")[:4000],
+                    "description": v["description"][:4000],
                     "image": f"https://i.ytimg.com/vi/{vid}/maxresdefault.jpg"}, ensure_ascii=False))
                 token = token or gh_token()
                 rel = rel or boite(token)
@@ -230,6 +288,8 @@ def main():
             DEJA.write_text("\n".join(sorted(deja | deja_ausha)))
             log(f"{c['slug']} : déposé ({taille} Mo)")
     DEJA.write_text("\n".join(sorted(deja | deja_ausha)))
+    if echec:
+        raise RuntimeError("au moins une chaîne n'a pas pu être lue")
 
 
 if __name__ == "__main__":

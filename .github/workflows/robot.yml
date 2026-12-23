@@ -24,12 +24,22 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+      - name: Version de la machine
+        id: machine
+        run: echo "cle=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/apt-ffmpeg/*.deb
+          key: ffmpeg-${{ steps.machine.outputs.cle }}
       - name: Outils audio
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+        id: outils
+        continue-on-error: true   # une panne passagère ne t'envoie pas d'e-mail : on repasse 5 min après
+        timeout-minutes: 11
+        run: bash ci/outils.sh
       - run: pip install -q -r requirements.txt
       - name: Claude Code (pour utiliser ton abonnement Claude au lieu de la clé payante)
         if: env.CLAUDE_CODE_OAUTH_TOKEN != ''
-        run: npm install -g --silent @anthropic-ai/claude-code
+        run: for i in 1 2 3; do timeout 90 npm install -g --silent @anthropic-ai/claude-code && exit 0; sleep 5; done; exit 1
       - name: Lancer le robot
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -42,4 +52,4 @@ jobs:
           R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL }}
           FEED_SECRET: ${{ secrets.FEED_SECRET }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python robot.py
+        run: python robot.py ${{ steps.outils.outcome == 'failure' && '--panne' || '' }}

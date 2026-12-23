@@ -592,5 +592,13 @@ def main() -> None:
         return 1
 
 
+def panne() -> int:
+    """ffmpeg n'a pas pu être installé : on saute ce passage. E-mail seulement si ça dure (1 h, puis toutes les 6 h)."""
+    vu = s3.head_object(Bucket=BUCKET, Key=r2_key("state.json"))["LastModified"]  # fin du dernier passage complet
+    minutes = (datetime.now(timezone.utc) - vu).total_seconds() / 60
+    log(f"Outils audio indisponibles, dernier passage complet il y a {minutes:.0f} min")
+    return 1 if minutes >= 60 and (minutes - 60) % 360 < 10 else 0
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(panne() if "--panne" in sys.argv else main())
