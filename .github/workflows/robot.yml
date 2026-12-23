@@ -33,7 +33,7 @@ jobs:
           key: ffmpeg-${{ steps.machine.outputs.cle }}
       - name: Outils audio
         id: outils
-        continue-on-error: true   # une panne passagère ne t'envoie pas d'e-mail : on repasse 5 min après
+        continue-on-error: true   # panne passagère : on saute ce passage, on repasse 5 min après
         timeout-minutes: 11
         run: bash ci/outils.sh
       - run: pip install -q -r requirements.txt
@@ -41,6 +41,7 @@ jobs:
         if: env.CLAUDE_CODE_OAUTH_TOKEN != ''
         run: for i in 1 2 3; do timeout 90 npm install -g --silent @anthropic-ai/claude-code && exit 0; sleep 5; done; exit 1
       - name: Lancer le robot
+        if: steps.outils.outcome == 'success'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -52,4 +53,4 @@ jobs:
           R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL }}
           FEED_SECRET: ${{ secrets.FEED_SECRET }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python robot.py ${{ steps.outils.outcome == 'failure' && '--panne' || '' }}
+        run: python robot.py

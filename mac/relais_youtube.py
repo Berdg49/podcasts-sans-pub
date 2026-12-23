@@ -40,6 +40,7 @@ DUREE_MIN = 30 * 60     # on ignore extraits et shorts
 DOSSIER = pathlib.Path.home() / ".relais-youtube"
 DOSSIER.mkdir(exist_ok=True)
 DEJA = DOSSIER / "deja.txt"
+SUIVI = DOSSIER / "suivi.json"   # vidéos repérées + redépôts demandés par le contrôle du robot
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"}
 os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")
 
@@ -218,12 +219,50 @@ def ausha(token, rel):
 
 deja: set = set()
 deja_ausha: set = set()
+suivi: dict = {"videos": [], "redeposes": [], "envoye": 0}
+
+
+def lire_controle(token, rel):
+    """Le robot dit ce qui manque dans les flux : on oublie l'avoir déposé, pour le redéposer (une seule fois)."""
+    a = next((x for x in rel.get("assets", []) if x["name"] == "controle.json"), None)
+    if not a:
+        return
+    req = urllib.request.Request(a["url"], headers={"Accept": "application/octet-stream"})
+    req.add_unredirected_header("Authorization", f"Bearer {token}")  # le jeton ne suit pas la redirection
+    dedans = {x["name"].rsplit(".", 1)[0].split("__")[-1] for x in rel["assets"]}
+    for nom in json.loads(urllib.request.urlopen(req, timeout=60).read()).get("redeposer", []):
+        if nom in suivi["redeposes"] or nom.split("__")[-1] in dedans or nom not in deja | deja_ausha:
+            continue
+        suivi["redeposes"] = (suivi["redeposes"] + [nom])[-300:]
+        deja.discard(nom)
+        deja_ausha.discard(nom)
+        log(f"contrôle : {nom} manque dans le flux, je le redépose")
+
+
+def envoyer_etat(token, rel, erreurs):
+    """Dit au robot ce que le Mac a vu sur YouTube, au plus toutes les 3 h (ou s'il y a du nouveau)."""
+    empreinte = json.dumps([suivi["videos"], erreurs], sort_keys=True)
+    if empreinte == suivi.get("empreinte") and time.time() - suivi["envoye"] < 3 * 3600:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        f = pathlib.Path(tmp) / "etat-mac.json"
+        f.write_text(json.dumps({"vu_le": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                 "videos": suivi["videos"], "erreurs": erreurs}, ensure_ascii=False))
+        deposer(token, rel, f, "application/json")
+    suivi.update(empreinte=empreinte, envoye=time.time())
 
 
 def main():
     tout = set(DEJA.read_text().split()) if DEJA.exists() else set()
     deja.update(x for x in tout if "__" not in x)
     deja_ausha.update(x for x in tout if "__" in x)
+    if SUIVI.exists():
+        suivi.update(json.loads(SUIVI.read_text()))
+    try:
+        t = gh_token()
+        lire_controle(t, boite(t))
+    except Exception as e:
+        log(f"contrôle du robot illisible ({e}), on continue")
     maintenant = datetime.datetime.now(datetime.timezone.utc)
     token = rel = None
     echec = False
@@ -268,6 +307,9 @@ def main():
             if float(duree or 0) < duree_min:
                 deja.add(vid)
                 continue
+            if not any(x["id"] == vid for x in suivi["videos"]):
+                suivi["videos"] = (suivi["videos"] + [{"slug": c["slug"], "id": vid, "titre": titre,
+                                                       "date": email.utils.format_datetime(pub)}])[-40:]
             log(f"{c['slug']} : récupération de « {titre[:70]} »")
             with tempfile.TemporaryDirectory() as tmp:
                 base = pathlib.Path(tmp) / f"{c['slug']}__{vid}"
@@ -295,11 +337,17 @@ def main():
 if __name__ == "__main__":
     # le Mac ne s'endort pas pendant un envoi (seulement le temps du script)
     subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
-    erreur = False
+    erreurs = []
     for etape in (main, lambda: ausha(None, None)):  # une panne YouTube ne bloque pas Ausha, et inversement
         try:
             etape()
         except Exception as exc:
             log(f"ERREUR : {exc}")
-            erreur = True
-    sys.exit(1 if erreur else 0)
+            erreurs.append(str(exc)[:200])
+    try:
+        t = gh_token()
+        envoyer_etat(t, boite(t), erreurs)
+    except Exception as exc:
+        log(f"état non envoyé ({exc})")
+    SUIVI.write_text(json.dumps(suivi, ensure_ascii=False))
+    sys.exit(1 if erreurs else 0)

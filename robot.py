@@ -539,6 +539,12 @@ def main() -> None:
         n = j["show"]["nom"]
         sante["lecture"][n] = 0 if j["ok"] else sante["lecture"].get(n, 0) + 1
     taches = [(j, ep) for j in jobs if j["ok"] for ep in j["todo"]]
+    aujourdhui = datetime.now(timezone.utc).date().isoformat()
+    if sante["jour"] != aujourdhui:
+        sante["jour"], sante["episodes_jour"] = aujourdhui, 0
+    reste = max(0, REG.get("max_episodes_jour", 80) - sante["episodes_jour"])  # frein en cas de boucle
+    bloque = len(taches) > reste
+    taches = taches[:reste]
     log(f"{len(taches)} épisode(s) à nettoyer")
     with ThreadPoolExecutor(REG.get("en_parallele", 4)) as pool:  # plusieurs épisodes à la fois
         for (j, ep), res in zip(taches, pool.map(lambda t: nettoyer(t[0], t[1], state), taches)):
@@ -548,10 +554,7 @@ def main() -> None:
                 sante["echecs"][cle] = sante["echecs"].get(cle, 0) + 1
             else:
                 sante["echecs"].pop(cle, None)
-    aujourdhui = datetime.now(timezone.utc).date().isoformat()
-    if sante["jour"] != aujourdhui:
-        sante["jour"], sante["episodes_jour"] = aujourdhui, 0
-    sante["episodes_jour"] += sum(1 for _ in taches)
+                sante["episodes_jour"] += 1
     links = []
     for j in jobs:
         if not j["ok"]:
@@ -575,30 +578,118 @@ def main() -> None:
     # page récap : la liste de tes flux
     page = "\n".join(f"{n} : {u}" for n, u in links)
     s3.put_object(Bucket=BUCKET, Key=r2_key("mes-flux.txt"), Body=page.encode(), ContentType="text/plain; charset=utf-8")
-    # ---------- alerte : le passage échoue (GitHub t'envoie un e-mail) seulement si ça déraille ----------
+    # ---------- alertes : lues chaque matin par Claude, qui prévient Bertrand dans le fil podcasts ----------
     alertes = [f"Flux illisible depuis {n} passages : {k}" for k, n in sante["lecture"].items() if n >= 8]
     alertes += [f"Épisode en échec {n} fois : {k}" for k, n in sante["echecs"].items() if n >= 24]
-    if sante["episodes_jour"] > REG.get("max_episodes_jour", 80):
-        alertes.append(f"{sante['episodes_jour']} épisodes nettoyés aujourd'hui : boucle ou coût anormal ?")
-    nouvelles = [a for a in alertes if a not in sante.get("alertes", [])]
+    if bloque:
+        alertes.append(f"Frein : déjà {sante['episodes_jour']} épisodes nettoyés aujourd'hui, boucle ?")
+    if time.time() - sante.get("controle_ts", 0) > 3600:  # une fois par heure
+        try:
+            bilan = controle(jobs, sante)
+            ecrire_boite("controle.json", {**bilan, "alertes": alertes})
+            sante["controle_ts"] = time.time()
+            log(f"Contrôle : {len(bilan['manquants'])} manquant(s), {len(bilan['reparations'])} réparation(s)")
+        except Exception as e:
+            log(f"Contrôle raté, on réessaie au prochain passage : {e}")
     sante["alertes"] = alertes
     save_state(state)
     s3.put_object(Bucket=BUCKET, Key=r2_key("sante.txt"), ContentType="text/plain; charset=utf-8",
                   Body=("\n".join(alertes) or "Tout va bien").encode())
+    for a in alertes:
+        log(f"ALERTE : {a}")
     log("Terminé.")
-    if nouvelles:
-        for a in nouvelles:
-            log(f"ALERTE : {a}")
-        return 1
 
 
-def panne() -> int:
-    """ffmpeg n'a pas pu être installé : on saute ce passage. E-mail seulement si ça dure (1 h, puis toutes les 6 h)."""
-    vu = s3.head_object(Bucket=BUCKET, Key=r2_key("state.json"))["LastModified"]  # fin du dernier passage complet
-    minutes = (datetime.now(timezone.utc) - vu).total_seconds() / 60
-    log(f"Outils audio indisponibles, dernier passage complet il y a {minutes:.0f} min")
-    return 1 if minutes >= 60 and (minutes - 60) % 360 < 10 else 0
+# ---------- contrôle : les sorties officielles sont-elles bien dans tes flux ? ----------
+
+CONTROLE_JOURS = 10     # on vérifie les épisodes sortis depuis moins de 10 jours
+CONTROLE_DELAI_H = 24   # et depuis plus de 24 h : avant, c'est peut-être juste en route
+
+
+def lire_boite(nom: str) -> dict:
+    """Petit fichier privé échangé avec le Mac dans la release brouillon."""
+    a = next((x for x in (relais_release() or {}).get("assets", []) if x["name"] == nom), None)
+    if not a:
+        return {}
+    r = requests.get(a["url"], headers={**GH, "Accept": "application/octet-stream"}, timeout=60)
+    r.raise_for_status()
+    return r.json()
+
+
+def ecrire_boite(nom: str, contenu: dict) -> None:
+    rel = relais_release()
+    if not rel:
+        return
+    for a in rel.get("assets", []):
+        if a["name"] == nom:
+            relais_delete({"assets": [a["id"]]})
+    requests.post(f"https://uploads.github.com/repos/{GH_REPO}/releases/{rel['id']}/assets?name={nom}",
+                  headers={**GH, "Content-Type": "application/json"}, timeout=60,
+                  data=json.dumps(contenu, ensure_ascii=False).encode()).raise_for_status()
+
+
+def audio_absent(item: dict) -> bool:
+    try:
+        return s3.head_object(Bucket=BUCKET, Key=item["cle"])["ContentLength"] != item["taille"]
+    except Exception as e:  # seul un vrai « introuvable » compte, pas une coupure réseau
+        return getattr(e, "response", {}).get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound")
+
+
+def controle(jobs: list[dict], sante: dict) -> dict:
+    """Compare les sorties officielles et tes flux, répare une fois ce qui manque, note le reste."""
+    now = time.time()
+    repares = sante.setdefault("repares", [])
+    manquants, redeposer, reparations = [], [], []
+
+    def refaire(st: dict, guid: str, quoi: str) -> None:
+        if guid in repares:  # une seule tentative par épisode : jamais de boucle
+            return
+        repares.append(guid)
+        del repares[:-500]
+        st["items"] = [i for i in st["items"] if i["guid"] != guid]
+        st["vus"] = [v for v in st.get("vus", []) if v != guid]
+        reparations.append(quoi)
+
+    def attendu(date: str) -> bool:
+        return CONTROLE_DELAI_H * 3600 < now - date_ts(date) < CONTROLE_JOURS * 86400
+
+    try:
+        mac = lire_boite("etat-mac.json")
+    except Exception as e:
+        log(f"  état du Mac illisible : {e}")
+        mac = {}
+    for j in (j for j in jobs if j["ok"]):
+        st, sl, garder = j["st"], j["sl"], j["garder"]
+        with ThreadPoolExecutor(8) as pool:  # l'audio annoncé est-il bien en ligne, entier ?
+            absents = [i for i, ko in zip(st["items"], pool.map(audio_absent, st["items"])) if ko]
+        for i in absents:
+            manquants.append({"podcast": j["name"], "titre": i["titre"], "date": i["date"], "cause": "audio absent"})
+            refaire(st, i["guid"], f"{j['name']} : {i['titre'][:60]}")
+        # un épisode plus vieux que les N gardés est normal hors du flux
+        dates = sorted((date_ts(i["date"]) for i in st["items"]), reverse=True)
+        seuil = dates[garder - 1] if len(dates) >= garder else 0
+        la = {i["guid"] for i in st["items"]}
+        for e in j["eps"][:garder]:
+            if e["id"] in la or not attendu(e["date"]) or date_ts(e["date"]) <= seuil:
+                continue
+            if any(m["titre"] == e["titre"] and m["podcast"] == j["name"] for m in manquants):
+                continue
+            manquants.append({"podcast": j["name"], "titre": e["titre"], "date": e["date"], "cause": "pas dans ton flux"})
+            redeposer.append(f"{sl}__{hashlib.sha1(e['id'].encode()).hexdigest()[:16]}")
+            if e["id"] in st.get("vus", []):
+                refaire(st, e["id"], f"{j['name']} : {e['titre'][:60]}")
+        for v in mac.get("videos", []):  # sorties YouTube vues par le Mac (GitHub ne peut pas les voir)
+            if v["slug"] != sl or not attendu(v["date"]) or date_ts(v["date"]) <= seuil:
+                continue
+            if "yt:" + v["id"] in la or any(meme_episode(v["titre"], i["titre"]) for i in st["items"]):
+                continue
+            manquants.append({"podcast": j["name"], "titre": v["titre"], "date": v["date"], "cause": "sorti sur YouTube, pas dans ton flux"})
+            redeposer.append(v["id"])
+            if "yt:" + v["id"] in st.get("vus", []):
+                refaire(st, "yt:" + v["id"], f"{j['name']} : {v['titre'][:60]}")
+    return {"fait_le": datetime.now(timezone.utc).isoformat(), "manquants": manquants, "redeposer": redeposer,
+            "reparations": reparations, "mac_vu_le": mac.get("vu_le"), "mac_erreurs": mac.get("erreurs", [])}
 
 
 if __name__ == "__main__":
-    sys.exit(panne() if "--panne" in sys.argv else main())
+    main()
