@@ -288,6 +288,7 @@ DEBUT = time.time()
 
 
 def whisper_local(f: Path) -> list[dict]:
+    import numpy as np  # installé avec faster-whisper
     with WHISPER_LOCK:
         if time.time() - DEBUT > REG.get("secours_minutes", 45) * 60:
             raise QuotaEpuise("quota Groq épuisé, suite au prochain passage")  # laisse passer les nouvelles sorties
@@ -296,7 +297,11 @@ def whisper_local(f: Path) -> list[dict]:
             modele = WhisperModel(REG["modele_whisper"], device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 4)
             _WHISPER["m"] = BatchedInferencePipeline(model=modele)
         t0 = time.time()
-        segs, info = _WHISPER["m"].transcribe(str(f), batch_size=8, beam_size=1, vad_filter=True, without_timestamps=False)
+        # décodé par ffmpeg : le décodeur interne (PyAV) casse selon les versions
+        pcm = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(f), "-ac", "1", "-ar", "16000", "-f", "s16le", "-"],
+                             capture_output=True, check=True).stdout
+        son = np.frombuffer(pcm, np.int16).astype(np.float32) / 32768
+        segs, info = _WHISPER["m"].transcribe(son, batch_size=8, beam_size=1, vad_filter=True, without_timestamps=False)
         out = [{"start": s.start, "end": s.end, "text": s.text} for s in segs]
         log(f"  secours local : {info.duration / 60:.0f} min transcrites en {(time.time() - t0) / 60:.1f} min")
         return out
