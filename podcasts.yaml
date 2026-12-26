@@ -119,6 +119,7 @@ podcasts:
     pub_max_min: 15
     titres_fr: true
     rss: https://lexfridman.com/feed/podcast/   # en anglais : pas de piste française
+    relais_youtube: true   # doublages français officiels de Lex (ex. Pavel Durov), déposés par le Mac
     garder: 3
     garder_jours: 21
   - nom: "David Senra en français"
