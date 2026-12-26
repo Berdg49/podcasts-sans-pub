@@ -629,7 +629,7 @@ def main() -> None:
     alertes += [f"Épisode en échec {n} fois : {k}" for k, n in sante["echecs"].items() if n >= 24]
     octets = sum(i["taille"] for j in jobs if j["ok"] for i in j["st"]["items"]) + poids_doublage(doublage)
     alertes += doublage.get("alertes", [])
-    if CONFIG.get("doublages") and time.time() - doublage.get("vu_le", time.time()) > 24 * 3600:
+    if CONFIG.get("doublage_actif") and time.time() - doublage.get("vu_le", time.time()) > 24 * 3600:
         alertes.append("Doublage français arrêté depuis plus de 24 h")
     if octets > 9.3e9:  # Cloudflare R2 : gratuit jusqu'à 10 Go
         alertes.append(f"Stockage : {octets / 1e9:.1f} Go sur 10 gratuits, baisser garder_jours")
