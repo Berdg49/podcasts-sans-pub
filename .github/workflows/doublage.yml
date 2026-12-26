@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: bash ci/outils.sh
-      - run: pip install -q -r requirements.txt scipy pocket-tts --extra-index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -q -r requirements.txt scipy pocket-tts 'tokenizers<0.23' --extra-index-url https://download.pytorch.org/whl/cpu
       - run: npm install -g --silent @anthropic-ai/claude-code
       - name: Doubler l'extrait
         env:
