@@ -113,22 +113,21 @@ podcasts:
     rss: https://feeds.acast.com/public/shows/62c823b8f93e7c0012e9b303   # histoire
     garder: 2
     garder_jours: 10
-
-# ---------- 26 déc : podcasts anglais doublés en français (doublage.py, voix de synthèse) ----------
-doublages:
-  - nom: Founders FR
-    rss: https://feeds.megaphone.fm/DSLLC6297708582   # David Senra, biographies d'entrepreneurs
-    indice: "Presque toujours une seule personne : David Senra (homme), qui raconte et lit des citations avec la même voix."
-    garder: 4
-  - nom: Acquired FR
-    rss: https://feeds.transistor.fm/acquired
-    indice: "Les deux animateurs sont Ben Gilbert (homme) et David Rosenthal (homme)."
-    garder: 2
-  - nom: Diary of a CEO FR
-    rss: https://rss2.flightcast.com/xmsftuzjjykcmqwolaqn6mdn
-    indice: "L'animateur est Steven Bartlett (homme). Il reçoit le plus souvent un seul invité."
-    filtre: "^(?!.*(most replayed|\\bmoment\\b))"   # pas les extraits rediffusés
+  # ---------- 26 déc : anglais en français, piste doublée publiée sur YouTube (le Mac la dépose) ----------
+  - nom: Diary of a CEO en français
+    type: relais
+    relais_youtube: true
     garder: 3
+    garder_jours: 10
+    description: "The Diary Of A CEO, Steven Bartlett : piste française de la chaîne YouTube"
+    image: https://yt3.googleusercontent.com/JHCZDz37bsTmwoE1o4LEodF5vhsHfk29kCEauDTFr27-7hHXsHHvvWGzcG77v32ERrkpfInkGQ=s900-c-k-c0x00ffffff-no-rj
+  - nom: Founders en français
+    type: relais
+    relais_youtube: true
+    garder: 4
+    garder_jours: 14
+    description: "Founders, David Senra : vies d'entrepreneurs, piste française de la chaîne YouTube"
+    image: https://yt3.googleusercontent.com/ytc/AIdro_lnDJvTByS2c3hwZRqo4Fd7O6iHjqEZXOLkj5h5SBT4rRc=s900-c-k-c0x00ffffff-no-rj
 
 reglages:
   historique_par_passage: 4  # vieux épisodes nettoyés à chaque passage (podcasts « historique »)

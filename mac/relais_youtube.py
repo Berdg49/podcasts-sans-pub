@@ -307,13 +307,23 @@ def main():
             if float(duree or 0) < duree_min:
                 deja.add(vid)
                 continue
+            piste = []
+            if c.get("piste"):  # ex. « fr » : on veut la piste doublée, jamais l'audio d'origine
+                piste = ["-f", f"ba[language^={c['piste']}]"]
+                r = subprocess.run(["yt-dlp", "--extractor-args", f"youtube:lang={c['piste']}", *piste, "--print",
+                                    "%(title)s", "--skip-download", f"https://www.youtube.com/watch?v={vid}"],
+                                   capture_output=True, text=True)
+                if r.returncode:  # le doublage arrive parfois quelques heures après la vidéo : on repasse
+                    log(f"{c['slug']} : {titre[:60]} : piste {c['piste']} pas encore là ({r.stderr.strip()[-120:]})")
+                    continue
+                titre = r.stdout.strip() or titre
             if not any(x["id"] == vid for x in suivi["videos"]):
                 suivi["videos"] = (suivi["videos"] + [{"slug": c["slug"], "id": vid, "titre": titre,
                                                        "date": email.utils.format_datetime(pub)}])[-40:]
             log(f"{c['slug']} : récupération de « {titre[:70]} »")
             with tempfile.TemporaryDirectory() as tmp:
                 base = pathlib.Path(tmp) / f"{c['slug']}__{vid}"
-                subprocess.run(["yt-dlp", "-q", "-x", "--audio-format", "mp3", "--audio-quality", "5",
+                subprocess.run(["yt-dlp", "-q", *piste, "-x", "--audio-format", "mp3", "--audio-quality", "5",
                                 "-o", str(base) + ".%(ext)s", f"https://www.youtube.com/watch?v={vid}"], check=True)
                 mp3 = base.with_suffix(".mp3")
                 meta = base.with_suffix(".json")
