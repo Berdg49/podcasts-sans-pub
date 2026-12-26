@@ -225,7 +225,26 @@ def date_ts(d: str) -> float:
 
 def recent(date: str, show: dict) -> bool:
     """Assez récent pour rester écoutable même si le podcast en a sorti 5 autres depuis."""
-    return time.time() - date_ts(date) < show.get("garder_jours", REG.get("garder_jours", 0)) * 86400
+    jours = min(show.get("garder_jours", REG.get("garder_jours", 0)), JOURS["max"])
+    return time.time() - date_ts(date) < jours * 86400
+
+
+JOURS = {"max": 14}
+
+
+def frein_stockage(state: dict, sante: dict) -> float:
+    """R2 est gratuit jusqu'à 10 Go : près de la limite, on garde moins de jours (jamais sous 4).
+    Le minimum de N épisodes par podcast reste toujours en place."""
+    octets = sum(i["taille"] for k, v in state.items() if not k.startswith("_") for i in v.get("items", []))
+    jours = sante.get("jours_max", 14)
+    if octets > 9.0e9:
+        jours = max(4, jours - 1)  # un jour de moins à chaque passage, jusqu'à repasser dessous
+    elif octets < 7.5e9:
+        jours = min(14, jours + 1)
+    if jours != sante.get("jours_max", 14):
+        log(f"Stockage {octets / 1e9:.1f} Go : je garde {jours} jours")
+    sante["jours_max"] = JOURS["max"] = jours
+    return octets
 
 
 # ---------- traitement d'un épisode ----------
@@ -536,12 +555,13 @@ def nettoyer(job: dict, ep: dict, state: dict) -> str:
 
 def main() -> None:
     state = load_state()
+    sante = state.setdefault("_sante", {"lecture": {}, "echecs": {}, "jour": "", "episodes_jour": 0})
+    frein_stockage(state, sante)
     with ThreadPoolExecutor(8) as pool:  # lire les 30 flux en même temps
         jobs = list(pool.map(lambda sh: preparer(sh, state), CONFIG["podcasts"]))
     for j in jobs:
         for line in j["log"]:
             log(line)
-    sante = state.setdefault("_sante", {"lecture": {}, "echecs": {}, "jour": "", "episodes_jour": 0})
     for j in jobs:  # flux illisibles plusieurs fois de suite
         n = j["show"]["nom"]
         sante["lecture"][n] = 0 if j["ok"] else sante["lecture"].get(n, 0) + 1
