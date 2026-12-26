@@ -737,6 +737,8 @@ def main() -> None:
         # Au-delà de N épisodes, on n'efface que les vieux : un extrait par jour poussait dehors
         # l'interview encore dans la file d'écoute (« fichier indisponible » dans Pocket Casts).
         vieux = [i for i in st["items"][garder:] if not recent(i.get("date", ""), j["show"])]
+        if j["show"].get("seulement_mac"):  # Lex : Bertrand ne veut que les doublages français déposés par le Mac
+            vieux = [i for i in st["items"] if not i["guid"].startswith("yt:") or i in vieux]
         for old in vieux:
             s3.delete_object(Bucket=BUCKET, Key=old["cle"])
         st["items"] = [i for i in st["items"] if i not in vieux]

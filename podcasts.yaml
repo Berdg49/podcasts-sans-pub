@@ -115,14 +115,13 @@ podcasts:
     description: "Founders, David Senra : vies d'entrepreneurs, piste française de la chaîne YouTube"
     image: https://yt3.googleusercontent.com/ytc/AIdro_lnDJvTByS2c3hwZRqo4Fd7O6iHjqEZXOLkj5h5SBT4rRc=s900-c-k-c0x00ffffff-no-rj
   - nom: Lex Fridman Podcast
-    version: 5   # refait : ses sponsors sont lus en un seul bloc de plus de 6 min, ignoré la première fois
-    pub_max_min: 15
-    audio_anglais: true   # « [EN] » devant le titre, sauf doublages officiels déposés par le Mac
-    titres_fr: true
-    rss: https://lexfridman.com/feed/podcast/   # en anglais : pas de piste française
-    relais_youtube: true   # doublages français officiels de Lex (ex. Pavel Durov), déposés par le Mac
-    garder: 3
-    garder_jours: 21
+    type: relais   # DÉCISION 26 déc : plus d'épisodes en anglais, seulement ses doublages français officiels
+    relais_youtube: true
+    seulement_mac: true
+    version: 5
+    garder: 20   # rares et sans date de péremption
+    description: "Lex Fridman : seulement les entretiens qu'il a fait doubler en français"
+    image: https://lexfridman.com/wordpress/wp-content/uploads/powerpress/lex_fridman_podcast_cover_3000.jpg
   - nom: "David Senra en français"
     titres_fr: true
     type: relais
