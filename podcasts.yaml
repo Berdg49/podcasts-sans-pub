@@ -73,7 +73,7 @@ podcasts:
   # ---------- 26 déc : 10 nouveaux, longs entretiens (5 proches de tes goûts, 5 sujets neufs) ----------
   - nom: UNBX
     rss: https://feeds.acast.com/public/shows/6aaba7448577b7eb504cf325   # Hugo Clément et Marc Simoncini
-    garder: 2
+    garder: 4
     garder_jours: 10
   - nom: Le Déclic
     rss: https://feed.ausha.co/zYqxNTqWVMOR   # Alec Henry
