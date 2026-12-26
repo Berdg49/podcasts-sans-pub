@@ -317,6 +317,9 @@ def groq(f: Path) -> list[dict]:
                           headers={"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"},
                           files={"file": (f.name, f.read_bytes(), "audio/mpeg")},
                           data={"model": modele, "response_format": "verbose_json"})  # langue détectée seule
+        if r.status_code == 413:  # morceau refusé par Groq : la machine GitHub s'en charge, l'épisode n'est pas bloqué
+            log(f"  Groq {modele} refuse le morceau ({f.stat().st_size / 1e6:.0f} Mo) : {r.text[:300]}")
+            raise QuotaEpuise("morceau trop gros pour Groq")
         if r.status_code != 429:
             r.raise_for_status()
             return r.json().get("segments", [])
@@ -346,13 +349,16 @@ class QuotaEpuise(RuntimeError):
     """Pas une vraie panne : l'épisode attend simplement le retour du quota gratuit."""
 
 
+MORCEAU_S = 1200  # 20 min : à 45 min, Groq répond souvent « 413 trop gros » et l'épisode ne passe jamais
+
+
 def transcribe_fast(path: Path, reprise: str = "") -> list[tuple[float, float, str]]:
-    """Transcription rapide (Groq) : ~1 min pour 2 h d'audio. Découpe en morceaux de 45 min
+    """Transcription rapide (Groq) : ~1 min pour 2 h d'audio. Découpe en morceaux de 20 min
     pour rester sous la limite de taille des fichiers. « reprise » : fichier R2 où garder les morceaux
     déjà transcrits si le quota s'épuise au milieu, pour ne pas les repayer au passage suivant."""
     tmp = path.parent / "morceaux"
     tmp.mkdir(exist_ok=True)
-    chunk = 2700  # secondes : Groq compte 100 morceaux gratuits par jour et par modèle, donc de gros morceaux
+    chunk = MORCEAU_S
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-ac", "1", "-ar", "16000",
                     "-b:a", "32k", "-f", "segment", "-segment_time", str(chunk), str(tmp / "m%03d.mp3")], check=True)
     faits: list = []
@@ -455,13 +461,49 @@ def cut(src: Path, ads: list[dict], dst: Path) -> float:
     return sum(e - s for s, e in keep)
 
 
+# ---------- titres anglais traduits en français ----------
+
+PROMPT_TITRES = """Traduis en français ces titres d'épisodes de podcast, pour un auditeur français.
+- Français naturel et vivant, comme un titre de podcast français. Jamais de mot à mot ni de québécois.
+- Garde les noms de personnes, de marques et de produits, les numéros (#507) et les séparateurs « | ».
+- Garde les mots anglais que les Français de la tech emploient vraiment (startup, IA pour AI, scaling…).
+- Majuscule au premier mot et aux noms propres seulement, pas à chaque mot.
+- « [SNIPPET] » devient « [EXTRAIT] ». N'ajoute aucune information.
+- Un titre déjà en français : rends-le à l'identique.
+Réponds uniquement en JSON : {{"titres": ["...", ...]}}, autant de titres que reçus, dans le même ordre.
+
+Titres :
+{titres}"""
+
+
+def traduire_titres(show: dict, items: list[dict]) -> None:
+    """Podcasts « titres_fr: true » : ajoute titre_fr. Le titre d'origine reste la référence anti-doublon.
+    Si ça rate, le titre anglais reste affiché et on réessaie au passage suivant."""
+    if not show.get("titres_fr"):
+        return
+    a_faire = [i for i in items if not i.get("titre_fr")]
+    if not a_faire:
+        return
+    try:
+        raw = demander_claude(PROMPT_TITRES.format(titres=json.dumps([i["titre"] for i in a_faire], ensure_ascii=False)))
+        titres = json.JSONDecoder().raw_decode(raw[raw.index("{"):])[0]["titres"]
+        if len(titres) != len(a_faire) or not all(isinstance(t, str) and t.strip() for t in titres):
+            raise ValueError("nombre de titres différent")
+    except Exception as e:
+        log(f"  titres non traduits ({show['nom']}) : {e}")
+        return
+    for i, t in zip(a_faire, titres):
+        i["titre_fr"] = t.strip()
+        log(f"  titre : {i['titre'][:70]} => {i['titre_fr'][:90]}")
+
+
 # ---------- flux RSS privé ----------
 
 def write_feed(show_slug: str, meta: dict, items: list[dict]) -> None:
     esc = html.escape
     body = "".join(f"""
   <item>
-    <title>{esc(i['titre'])}</title>
+    <title>{esc(i.get('titre_fr') or i['titre'])}</title>
     <description>{esc(i['description'][:4000])}</description>
     <guid isPermaLink="false">{esc(i['guid'])}</guid>
     <pubDate>{esc(i['date'])}</pubDate>
@@ -595,7 +637,7 @@ def nettoyer(job: dict, ep: dict, state: dict) -> str:
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             src = download(ep, tmp)
-            reprise = r2_key("textes", f"{sl}-{hashlib.sha1(ep['id'].encode()).hexdigest()[:16]}.json")
+            reprise = r2_key("textes", f"{sl}-{hashlib.sha1(ep['id'].encode()).hexdigest()[:16]}-{MORCEAU_S}.json")
             segs = transcribe(src, reprise)
             ads = find_ads(name, segs, ep.get("description", ""))
             out = tmp / "propre.mp3"
@@ -605,13 +647,15 @@ def nettoyer(job: dict, ep: dict, state: dict) -> str:
             s3.upload_file(str(out), BUCKET, key, ExtraArgs={"ContentType": "audio/mpeg"})
             taille = out.stat().st_size
         s3.delete_object(Bucket=BUCKET, Key=reprise)
+        nouveau = {"titre": ep["titre"]}
+        traduire_titres(job["show"], [nouveau])
         with LOCK:
             for old in [i for i in st["items"] if i["guid"] == ep["id"]]:
                 st["items"].remove(old)  # ancienne version moins bien nettoyée
                 if old["cle"] != key:
                     s3.delete_object(Bucket=BUCKET, Key=old["cle"])
             st["items"].insert(0, {"v": job["show"].get("version", VERSION),
-                "guid": ep["id"], "titre": ep["titre"], "description": ep["description"],
+                "guid": ep["id"], **nouveau, "description": ep["description"],
                 "date": ep["date"], "url": f"{PUBLIC_BASE}/{key}", "cle": key,
                 "taille": taille, "duree": duree,
                 "pubs": ads, "source": ep["source"],
@@ -691,6 +735,9 @@ def main() -> None:
             if imgs.get(i["guid"]):
                 i["image"] = imgs[i["guid"]]
         links.append((j["name"], f"{PUBLIC_BASE}/{r2_key('flux', j['sl'] + '.xml')}"))
+    for j in jobs:  # rattrape les titres pas encore traduits
+        if j["ok"]:
+            traduire_titres(j["show"], j["st"]["items"])
     with ThreadPoolExecutor(8) as pool:  # écrire les 30 flux en même temps
         list(pool.map(lambda j: write_feed(j["sl"], j["meta"], j["st"]["items"]), [j for j in jobs if j["ok"]]))
     purger_retires(state)

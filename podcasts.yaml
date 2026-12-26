@@ -25,6 +25,7 @@ podcasts:
   - nom: MORDU Glisse et Outdoor
     rss: https://anchor.fm/s/1159258b8/podcast/rss
   - nom: TheBoldWay
+    titres_fr: true
     version: 5   # 14 déc : refait avec détection de la langue (épisodes en anglais, sponsor Javry raté)
     rss: https://feeds.audiomeans.fr/feed/6d4dc5b7-7f85-45f6-82a0-21ce90d45098.xml
   - nom: La Chapelle Radio
@@ -98,6 +99,7 @@ podcasts:
     garder_jours: 10
   # ---------- 26 déc : anglais en français, piste doublée publiée sur YouTube (le Mac la dépose) ----------
   - nom: Diary of a CEO en français
+    titres_fr: true
     type: relais
     relais_youtube: true
     garder: 3
@@ -105,6 +107,7 @@ podcasts:
     description: "The Diary Of A CEO, Steven Bartlett : piste française de la chaîne YouTube"
     image: https://yt3.googleusercontent.com/JHCZDz37bsTmwoE1o4LEodF5vhsHfk29kCEauDTFr27-7hHXsHHvvWGzcG77v32ERrkpfInkGQ=s900-c-k-c0x00ffffff-no-rj
   - nom: Founders en français
+    titres_fr: true
     type: relais
     relais_youtube: true
     garder: 4
@@ -112,10 +115,12 @@ podcasts:
     description: "Founders, David Senra : vies d'entrepreneurs, piste française de la chaîne YouTube"
     image: https://yt3.googleusercontent.com/ytc/AIdro_lnDJvTByS2c3hwZRqo4Fd7O6iHjqEZXOLkj5h5SBT4rRc=s900-c-k-c0x00ffffff-no-rj
   - nom: Lex Fridman Podcast
+    titres_fr: true
     rss: https://lexfridman.com/feed/podcast/   # en anglais : pas de piste française
     garder: 3
     garder_jours: 21
   - nom: "David Senra en français"
+    titres_fr: true
     type: relais
     relais_youtube: true
     garder: 3
@@ -123,6 +128,7 @@ podcasts:
     description: "David Senra interviewe les grands bâtisseurs, piste française de la chaîne YouTube"
     image: https://yt3.googleusercontent.com/2yUUt7GiVvaIvJFypoy-IjPbfwpe9dfYlYfr0mI03b3BYN6MqJGbdFpNgdDbYH4F3uuB5aYmpg=s900-c-k-c0x00ffffff-no-rj
   - nom: "Dwarkesh Podcast en français"
+    titres_fr: true
     type: relais
     relais_youtube: true
     garder: 3
@@ -130,6 +136,7 @@ podcasts:
     description: "Dwarkesh Patel : entretiens de fond sur l'IA, piste française de la chaîne YouTube"
     image: https://yt3.googleusercontent.com/lG-z7sTfhFIW2Ne1oXMHvXMXyZSaA02_I17gUel0GAEj7OypsSHQ7PE91Vp4bTbpm3PTIAWJdko=s900-c-k-c0x00ffffff-no-rj
   - nom: "20VC en français"
+    titres_fr: true
     type: relais
     relais_youtube: true
     garder: 4
@@ -137,6 +144,7 @@ podcasts:
     description: "Harry Stebbings : investisseurs et fondateurs, piste française de la chaîne YouTube"
     image: https://yt3.googleusercontent.com/Du3wg7EZp9LaKFfVcOuKbEn0xFPryiiQgGQ9sJ9u11UCOmAAhp_5g9x9w1Fux5ijjfqb0COq=s900-c-k-c0x00ffffff-no-rj
   - nom: "Lenny's Podcast en français"
+    titres_fr: true
     type: relais
     relais_youtube: true
     garder: 3

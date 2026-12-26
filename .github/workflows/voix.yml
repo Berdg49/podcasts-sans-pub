@@ -1,0 +1,55 @@
+name: Essai des voix
+
+on:
+  workflow_dispatch: {}      # bouton "Run workflow" pour lancer à la main
+
+permissions:
+  contents: write   # lire et vider la boîte « relais-youtube » remplie par le Mac
+
+concurrency:
+  group: voix
+  cancel-in-progress: false  # si un passage est encore en cours, le suivant attend
+
+jobs:
+  voix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Version de la machine
+        id: machine
+        run: echo "cle=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/apt-ffmpeg/*.deb
+          key: ffmpeg-${{ steps.machine.outputs.cle }}
+      - name: Outils audio
+        id: outils
+        continue-on-error: true   # panne passagère : on saute ce passage, on repasse 5 min après
+        timeout-minutes: 11
+        run: bash ci/outils.sh
+      - uses: actions/cache@v4   # modèle de transcription de secours (quand le quota Groq est épuisé)
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-small-1
+      - run: pip install -q -r requirements.txt
+      - name: Extraits
+        if: steps.outils.outcome == 'success'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL }}
+          FEED_SECRET: ${{ secrets.FEED_SECRET }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python ci/essai_voix.py
