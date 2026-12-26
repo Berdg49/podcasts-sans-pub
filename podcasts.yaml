@@ -84,29 +84,12 @@ podcasts:
     filtre: "^(?!\\s*\\[(moment|extrait))"
     garder: 2
     garder_jours: 10
-  - nom: Le Collimateur
-    rss: https://feeds.audiomeans.fr/feed/64ee3763-1a46-44c2-8640-3a69405a3ad8.xml   # Alexandre Jubelin
-    garder: 2
-    garder_jours: 7
   - nom: Les Frappés
     rss: https://rss.buzzsprout.com/1285967.rss   # aventure et trail, Loïc Blanchard
     garder: 2
     garder_jours: 10
-  - nom: Into The Wind
-    rss: https://feed.ausha.co/yv7khAlOxz6b   # marins, Sailorz
-    garder: 2
-    garder_jours: 10
-  - nom: Le Précepteur
-    rss: https://feeds.audiomeans.fr/feed/aced395e-6351-498a-9397-144bb12e80d6.xml   # Charles Robin
-    filtre: "^(?!\\s*\\[)"   # seulement les épisodes entiers
-    garder: 2
-    garder_jours: 10
   - nom: Les Baladeurs
     rss: https://feed.ausha.co/B6vDeTGznqD7   # récits d'aventure, Les Others
-    garder: 2
-    garder_jours: 10
-  - nom: Zack en Roue Libre
-    rss: https://feeds.acast.com/public/shows/6ab4edfc079b46c819b44608
     garder: 2
     garder_jours: 10
   - nom: Storiavoce
@@ -128,8 +111,41 @@ podcasts:
     garder_jours: 14
     description: "Founders, David Senra : vies d'entrepreneurs, piste française de la chaîne YouTube"
     image: https://yt3.googleusercontent.com/ytc/AIdro_lnDJvTByS2c3hwZRqo4Fd7O6iHjqEZXOLkj5h5SBT4rRc=s900-c-k-c0x00ffffff-no-rj
+  - nom: Lex Fridman Podcast
+    rss: https://lexfridman.com/feed/podcast/   # en anglais : pas de piste française
+    garder: 3
+    garder_jours: 21
+  - nom: "David Senra en français"
+    type: relais
+    relais_youtube: true
+    garder: 3
+    garder_jours: 14
+    description: "David Senra interviewe les grands bâtisseurs, piste française de la chaîne YouTube"
+    image: https://yt3.googleusercontent.com/2yUUt7GiVvaIvJFypoy-IjPbfwpe9dfYlYfr0mI03b3BYN6MqJGbdFpNgdDbYH4F3uuB5aYmpg=s900-c-k-c0x00ffffff-no-rj
+  - nom: "Dwarkesh Podcast en français"
+    type: relais
+    relais_youtube: true
+    garder: 3
+    garder_jours: 14
+    description: "Dwarkesh Patel : entretiens de fond sur l'IA, piste française de la chaîne YouTube"
+    image: https://yt3.googleusercontent.com/lG-z7sTfhFIW2Ne1oXMHvXMXyZSaA02_I17gUel0GAEj7OypsSHQ7PE91Vp4bTbpm3PTIAWJdko=s900-c-k-c0x00ffffff-no-rj
+  - nom: "20VC en français"
+    type: relais
+    relais_youtube: true
+    garder: 4
+    garder_jours: 7
+    description: "Harry Stebbings : investisseurs et fondateurs, piste française de la chaîne YouTube"
+    image: https://yt3.googleusercontent.com/Du3wg7EZp9LaKFfVcOuKbEn0xFPryiiQgGQ9sJ9u11UCOmAAhp_5g9x9w1Fux5ijjfqb0COq=s900-c-k-c0x00ffffff-no-rj
+  - nom: "Lenny's Podcast en français"
+    type: relais
+    relais_youtube: true
+    garder: 3
+    garder_jours: 10
+    description: "Lenny Rachitsky : ceux qui construisent les produits, piste française de la chaîne YouTube"
+    image: https://yt3.googleusercontent.com/Wk7-4UW17JqDXgVWDiE7s1gJxDkt_UwNa2oNw8OYRwc9deiCv2V2fFAdNgByDi0K9AAF0YMj=s900-c-k-c0x00ffffff-no-rj
 
 reglages:
+  retires: [le-collimateur, into-the-wind, le-precepteur, zack-en-roue-libre]   # refusés par Bertrand le 26 déc : audio et flux effacés
   chouchous: ["Génération Do It Yourself", "Face à l'IA", "Comptoir IA", "Fleurons", "Thinkerview"]   # passent en premier
   historique_par_passage: 4  # vieux épisodes nettoyés à chaque passage (podcasts « historique »)
   garder: 5              # épisodes gardés par podcast, au minimum

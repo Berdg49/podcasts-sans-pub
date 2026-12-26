@@ -484,6 +484,19 @@ def write_feed(show_slug: str, meta: dict, items: list[dict]) -> None:
                   ContentType="application/rss+xml; charset=utf-8", CacheControl="max-age=300")
 
 
+def purger_retires(state: dict) -> None:
+    """Podcasts retirés par Bertrand (reglages.retires) : efface leur audio et leur flux, une seule fois."""
+    actifs = {slug(p["nom"]) for p in CONFIG["podcasts"]}
+    for sl in REG.get("retires", []):
+        if sl in actifs or sl not in state:
+            continue
+        for i in state[sl].get("items", []):
+            s3.delete_object(Bucket=BUCKET, Key=i["cle"])
+        s3.delete_object(Bucket=BUCKET, Key=r2_key("flux", f"{sl}.xml"))
+        del state[sl]
+        log(f"Podcast retiré : {sl}")
+
+
 def cleanup(state: dict) -> None:
     """Désactivé : effacer après 30 jours faisait croire au robot que l'épisode était nouveau,
     et il le re-nettoyait (et repayait). On garde simplement les N plus récents par podcast."""
@@ -680,6 +693,7 @@ def main() -> None:
         links.append((j["name"], f"{PUBLIC_BASE}/{r2_key('flux', j['sl'] + '.xml')}"))
     with ThreadPoolExecutor(8) as pool:  # écrire les 30 flux en même temps
         list(pool.map(lambda j: write_feed(j["sl"], j["meta"], j["st"]["items"]), [j for j in jobs if j["ok"]]))
+    purger_retires(state)
     cleanup(state)
     save_state(state)
     # page récap : la liste de tes flux

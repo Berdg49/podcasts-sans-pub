@@ -6,5 +6,13 @@
   {"slug": "diary-of-a-ceo-en-francais", "chaine": "UCGq-a57w-aPwyi3pW7XLiHw", "piste": "fr",
    "flux_audio": null, "jours_max": 6, "attente_h": 0, "duree_min_min": 45},
   {"slug": "founders-en-francais", "chaine": "UCQ-rrUCsJLNjFdPtKq0YOfA", "piste": "fr",
-   "flux_audio": null, "jours_max": 10, "attente_h": 0, "duree_min_min": 20}
+   "flux_audio": null, "jours_max": 10, "attente_h": 0, "duree_min_min": 20},
+  {"slug": "david-senra-en-francais", "chaine": "UCy2FPslt0LLPsIV0iukvHpQ", "piste": "fr",
+   "flux_audio": null, "jours_max": 10, "attente_h": 0, "duree_min_min": 30},
+  {"slug": "dwarkesh-podcast-en-francais", "chaine": "UCXl4i9dYBrFOabk0xGmbkRA", "piste": "fr",
+   "flux_audio": null, "jours_max": 10, "attente_h": 0, "duree_min_min": 20},
+  {"slug": "20vc-en-francais", "chaine": "UCf0PBRjhf0rF8fWBIxTuoWA", "piste": "fr",
+   "flux_audio": null, "jours_max": 5, "attente_h": 0, "duree_min_min": 30},
+  {"slug": "lenny-s-podcast-en-francais", "chaine": "UC6t1O76G0jYXOAoYCm153dA", "piste": "fr",
+   "flux_audio": null, "jours_max": 8, "attente_h": 0, "duree_min_min": 40}
 ]
