@@ -347,12 +347,12 @@ class QuotaEpuise(RuntimeError):
 
 
 def transcribe_fast(path: Path, reprise: str = "") -> list[tuple[float, float, str]]:
-    """Transcription rapide (Groq) : ~1 min pour 2 h d'audio. Découpe en morceaux de 20 min
+    """Transcription rapide (Groq) : ~1 min pour 2 h d'audio. Découpe en morceaux de 45 min
     pour rester sous la limite de taille des fichiers. « reprise » : fichier R2 où garder les morceaux
     déjà transcrits si le quota s'épuise au milieu, pour ne pas les repayer au passage suivant."""
     tmp = path.parent / "morceaux"
     tmp.mkdir(exist_ok=True)
-    chunk = 1200  # secondes
+    chunk = 2700  # secondes : Groq compte 100 morceaux gratuits par jour et par modèle, donc de gros morceaux
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-ac", "1", "-ar", "16000",
                     "-b:a", "32k", "-f", "segment", "-segment_time", str(chunk), str(tmp / "m%03d.mp3")], check=True)
     faits: list = []
