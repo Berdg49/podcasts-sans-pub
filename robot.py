@@ -272,50 +272,107 @@ def download(ep: dict, folder: Path) -> Path:
     return path
 
 
-_whisper = None
 GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 
 
-def transcribe(path: Path) -> list[tuple[float, float, str]]:
+def transcribe(path: Path, reprise: str = "") -> list[tuple[float, float, str]]:
     """Transforme le son en texte horodaté. Ce texte sert UNIQUEMENT à repérer les pubs :
-    tu écoutes toujours le vrai son d'origine, juste découpé."""
+    tu écoutes toujours le vrai son d'origine, juste découpé.
+    Groq d'abord (rapide). Quota gratuit épuisé : Whisper tourne sur la machine GitHub (lent, sans limite)."""
+    return transcribe_fast(path, reprise)
+
+
+_WHISPER: dict = {}
+WHISPER_LOCK = threading.Lock()  # un seul à la fois : il prend déjà tous les cœurs
+DEBUT = time.time()
+
+
+def whisper_local(f: Path) -> list[dict]:
+    with WHISPER_LOCK:
+        if time.time() - DEBUT > REG.get("secours_minutes", 45) * 60:
+            raise QuotaEpuise("quota Groq épuisé, suite au prochain passage")  # laisse passer les nouvelles sorties
+        if not _WHISPER:
+            from faster_whisper import BatchedInferencePipeline, WhisperModel
+            modele = WhisperModel(REG["modele_whisper"], device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 4)
+            _WHISPER["m"] = BatchedInferencePipeline(model=modele)
+        t0 = time.time()
+        segs, info = _WHISPER["m"].transcribe(str(f), batch_size=8, beam_size=1, vad_filter=True, without_timestamps=False)
+        out = [{"start": s.start, "end": s.end, "text": s.text} for s in segs]
+        log(f"  secours local : {info.duration / 60:.0f} min transcrites en {(time.time() - t0) / 60:.1f} min")
+        return out
+
+
+GROQ_MODELES = [REG.get("modele_transcription", "whisper-large-v3-turbo"), "whisper-large-v3"]
+GROQ_EPUISE: dict[str, float] = {}  # modèle -> heure à laquelle son quota gratuit revient
+
+
+def groq(f: Path) -> list[dict]:
+    """Un morceau -> texte. Chaque modèle a son propre quota gratuit : quand l'un est épuisé, on passe à l'autre."""
+    raison = ""
+    for essai in range(6):
+        modele = next((m for m in GROQ_MODELES if GROQ_EPUISE.get(m, 0) < time.time()), None)
+        if not modele:
+            break
+        r = requests.post(GROQ_URL, timeout=300,
+                          headers={"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"},
+                          files={"file": (f.name, f.read_bytes(), "audio/mpeg")},
+                          data={"model": modele, "response_format": "verbose_json"})  # langue détectée seule
+        if r.status_code != 429:
+            r.raise_for_status()
+            return r.json().get("segments", [])
+        raison = re.sub(r"organization `[^`]*`", "", r.text)[:300]
+        try:
+            attente = float(r.headers.get("retry-after", 30))
+        except ValueError:
+            attente = 30
+        if attente <= 60:  # trop de demandes d'un coup : on patiente
+            time.sleep(attente + 1)
+        else:
+            log(f"  quota Groq {modele} épuisé pour {attente / 60:.0f} min : {raison}")
+            GROQ_EPUISE[modele] = time.time() + attente
+    raise QuotaEpuise(f"quota Groq épuisé : {raison}")
+
+
+def morceau_en_texte(f: Path) -> list[dict]:
     if os.environ.get("GROQ_API_KEY"):
-        return transcribe_fast(path)
-    global _whisper
-    if _whisper is None:
-        from faster_whisper import WhisperModel
-        _whisper = WhisperModel(REG["modele_whisper"], device="cpu", compute_type="int8")
-    segments, _ = _whisper.transcribe(str(path), language="fr", vad_filter=True, beam_size=1)
-    return [(s.start, s.end, s.text.strip()) for s in segments]
+        try:
+            return groq(f)
+        except QuotaEpuise:
+            pass
+    return whisper_local(f)
 
 
-def transcribe_fast(path: Path) -> list[tuple[float, float, str]]:
+class QuotaEpuise(RuntimeError):
+    """Pas une vraie panne : l'épisode attend simplement le retour du quota gratuit."""
+
+
+def transcribe_fast(path: Path, reprise: str = "") -> list[tuple[float, float, str]]:
     """Transcription rapide (Groq) : ~1 min pour 2 h d'audio. Découpe en morceaux de 20 min
-    pour rester sous la limite de taille des fichiers."""
+    pour rester sous la limite de taille des fichiers. « reprise » : fichier R2 où garder les morceaux
+    déjà transcrits si le quota s'épuise au milieu, pour ne pas les repayer au passage suivant."""
     tmp = path.parent / "morceaux"
     tmp.mkdir(exist_ok=True)
     chunk = 1200  # secondes
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-ac", "1", "-ar", "16000",
                     "-b:a", "32k", "-f", "segment", "-segment_time", str(chunk), str(tmp / "m%03d.mp3")], check=True)
-    out = []
+    faits: list = []
+    if reprise:
+        try:
+            faits = json.loads(s3.get_object(Bucket=BUCKET, Key=reprise)["Body"].read())
+        except Exception:
+            faits = []
     for i, f in enumerate(sorted(tmp.glob("m*.mp3"))):
-        offset = i * chunk
-        for attempt in range(4):
-            r = requests.post(GROQ_URL, timeout=300,
-                              headers={"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"},
-                              files={"file": (f.name, f.read_bytes(), "audio/mpeg")},
-                              data={"model": REG.get("modele_transcription", "whisper-large-v3-turbo"),
-                                    "response_format": "verbose_json"})  # langue détectée seule (FR ou EN)
-            if r.status_code == 429:  # trop de demandes d'un coup : on patiente
-                time.sleep(30 * (attempt + 1))
-                continue
-            r.raise_for_status()
-            break
-        else:  # jamais de bout non transcrit en silence : des pubs resteraient dans l'épisode
-            r.raise_for_status()
-        for s in r.json().get("segments", []):
-            out.append((offset + s["start"], offset + s["end"], s["text"].strip()))
-    return out
+        if i < len(faits):
+            continue
+        try:  # jamais de bout non transcrit en silence : des pubs resteraient dans l'épisode
+            faits.append([(i * chunk + s["start"], i * chunk + s["end"], s["text"].strip())
+                          for s in morceau_en_texte(f)])
+        except QuotaEpuise:
+            if reprise and faits:
+                s3.put_object(Bucket=BUCKET, Key=reprise, Body=json.dumps(faits, ensure_ascii=False).encode(),
+                              ContentType="application/json")
+            raise
+    return [tuple(s) for morceau in faits for s in morceau]
 
 
 PROMPT = """Tu es un monteur radio. Voici la transcription horodatée d'un épisode du podcast « {show} ».
@@ -518,11 +575,15 @@ def nettoyer(job: dict, ep: dict, state: dict) -> str:
     """Un épisode : télécharger, transcrire, trouver les pubs, couper, déposer."""
     name, sl, st = job["name"], job["sl"], job["st"]
     titre = f"{name[:20]} | {ep['titre'][:60]}"
+    if min([GROQ_EPUISE.get(m, 0) for m in GROQ_MODELES]) > time.time() and \
+            time.time() - DEBUT > REG.get("secours_minutes", 45) * 60:
+        return f"  -> {titre}\n     EN ATTENTE : quota Groq épuisé"  # inutile de télécharger
     try:
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             src = download(ep, tmp)
-            segs = transcribe(src)
+            reprise = r2_key("textes", f"{sl}-{hashlib.sha1(ep['id'].encode()).hexdigest()[:16]}.json")
+            segs = transcribe(src, reprise)
             ads = find_ads(name, segs, ep.get("description", ""))
             out = tmp / "propre.mp3"
             duree = cut(src, ads, out)
@@ -530,6 +591,7 @@ def nettoyer(job: dict, ep: dict, state: dict) -> str:
             key = r2_key("audio", sl, hashlib.sha1(ep["id"].encode()).hexdigest()[:16] + ".mp3")
             s3.upload_file(str(out), BUCKET, key, ExtraArgs={"ContentType": "audio/mpeg"})
             taille = out.stat().st_size
+        s3.delete_object(Bucket=BUCKET, Key=reprise)
         with LOCK:
             for old in [i for i in st["items"] if i["guid"] == ep["id"]]:
                 st["items"].remove(old)  # ancienne version moins bien nettoyée
@@ -549,6 +611,8 @@ def nettoyer(job: dict, ep: dict, state: dict) -> str:
         if ep["source"] == "relais":
             relais_delete(ep)
         return f"  -> {titre}\n     {len(ads)} pub(s) coupée(s), {coupe/60:.1f} min retirées"
+    except QuotaEpuise as e:
+        return f"  -> {titre}\n     EN ATTENTE : {e}"
     except Exception as e:
         return f"  -> {titre}\n     ERREUR : {e}"
 
@@ -566,6 +630,10 @@ def main() -> None:
         n = j["show"]["nom"]
         sante["lecture"][n] = 0 if j["ok"] else sante["lecture"].get(n, 0) + 1
     taches = [(j, ep) for j in jobs if j["ok"] for ep in j["todo"]]
+    # quota gratuit limité : d'abord les chouchous, puis les sorties les plus récentes
+    chouchous = REG.get("chouchous", [])
+    taches.sort(key=lambda t: (t[0]["name"] not in chouchous, -date_ts(t[1]["date"])))
+    GROQ_EPUISE.update({m: t for m, t in sante.get("groq", {}).items() if t > time.time()})
     aujourdhui = datetime.now(timezone.utc).date().isoformat()
     if sante["jour"] != aujourdhui:
         sante["jour"], sante["episodes_jour"] = aujourdhui, 0
@@ -577,7 +645,9 @@ def main() -> None:
         for (j, ep), res in zip(taches, pool.map(lambda t: nettoyer(t[0], t[1], state), taches)):
             log(res)
             cle = f"{j['name']} | {ep['titre'][:60]}"
-            if "ERREUR" in res:
+            if "EN ATTENTE" in res:
+                sante.setdefault("attente", {}).setdefault(cle, time.time())
+            elif "ERREUR" in res:
                 sante["echecs"][cle] = sante["echecs"].get(cle, 0) + 1
                 if sante["echecs"][cle] >= 24 and ep["id"] in sante.get("repares", []):
                     j["st"].setdefault("vus", []).append(ep["id"])  # réparation impossible : on arrête d'insister
@@ -585,6 +655,9 @@ def main() -> None:
             else:
                 sante["echecs"].pop(cle, None)
                 sante["episodes_jour"] += 1
+            if "EN ATTENTE" not in res:
+                sante.get("attente", {}).pop(cle, None)
+    sante["groq"] = GROQ_EPUISE  # le passage suivant n'insiste pas avant le retour du quota
     links = []
     for j in jobs:
         if not j["ok"]:
@@ -614,6 +687,10 @@ def main() -> None:
     # ---------- alertes : lues chaque matin par Claude, qui prévient Bertrand dans le fil podcasts ----------
     alertes = [f"Flux illisible depuis {n} passages : {k}" for k, n in sante["lecture"].items() if n >= 8]
     alertes += [f"Épisode en échec {n} fois : {k}" for k, n in sante["echecs"].items() if n >= 24]
+    noms = {f"{j['name']} | {ep['titre'][:60]}" for j, ep in taches}
+    sante["attente"] = {k: t for k, t in sante.get("attente", {}).items() if k in noms}
+    alertes += [f"Attend le quota Groq depuis plus de 24 h : {k}" for k, t in sante["attente"].items()
+                if time.time() - t > 24 * 3600]
     octets = sum(i["taille"] for j in jobs if j["ok"] for i in j["st"]["items"])
     if octets > 9.3e9:  # Cloudflare R2 : gratuit jusqu'à 10 Go
         alertes.append(f"Stockage : {octets / 1e9:.1f} Go sur 10 gratuits, baisser garder_jours")

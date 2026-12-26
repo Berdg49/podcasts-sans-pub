@@ -130,6 +130,7 @@ podcasts:
     image: https://yt3.googleusercontent.com/ytc/AIdro_lnDJvTByS2c3hwZRqo4Fd7O6iHjqEZXOLkj5h5SBT4rRc=s900-c-k-c0x00ffffff-no-rj
 
 reglages:
+  chouchous: ["Génération Do It Yourself", "Face à l'IA", "Comptoir IA", "Fleurons", "Thinkerview"]   # passent en premier
   historique_par_passage: 4  # vieux épisodes nettoyés à chaque passage (podcasts « historique »)
   garder: 5              # épisodes gardés par podcast, au minimum
   garder_jours: 14       # et tout ce qui est sorti depuis moins de 14 jours (sinon un épisode de ta file disparaît)
@@ -137,7 +138,8 @@ reglages:
   jours_conservation: 0  # 0 = on n'efface plus après X jours (sinon le robot refaisait les vieux épisodes)
   en_parallele: 4        # épisodes nettoyés en même temps
   max_episodes_jour: 80  # au-delà : alerte (boucle ou coût anormal)
-  modele_whisper: small            # secours sans clé Groq : ajouter faster-whisper à requirements.txt
+  modele_whisper: small            # secours gratuit et sans limite quand le quota Groq est épuisé
+  secours_minutes: 45              # temps maximum du secours par passage
   modele_transcription: whisper-large-v3-turbo  # transcription rapide Groq
   modele_claude: claude-sonnet-5-5   # avec la clé API (payante)
   modele_abonnement: sonnet          # avec ton abonnement Claude (jeton CLAUDE_CODE_OAUTH_TOKEN)
