@@ -70,6 +70,49 @@ podcasts:
     relais_youtube: true
     description: "Brandology Strategy : stratégie de marque (version audio de la chaîne YouTube)"
     image: https://yt3.googleusercontent.com/UGL0Rc5xCIwLLu2IiBIPYFzkaxYaQQ_IlHCIXVGPWWpj3-ZQDlx3kW2irLndOzGGsfr_FkV7ayQ=s900-c-k-c0x00ffffff-no-rj
+  # ---------- 26 déc : 10 nouveaux, longs entretiens (5 proches de tes goûts, 5 sujets neufs) ----------
+  - nom: UNBX
+    rss: https://feeds.acast.com/public/shows/6aaba7448577b7eb504cf325   # Hugo Clément et Marc Simoncini
+    garder: 2
+    garder_jours: 10
+  - nom: Le Déclic
+    rss: https://feed.ausha.co/zYqxNTqWVMOR   # Alec Henry
+    garder: 2
+    garder_jours: 10
+  - nom: Vlan
+    rss: https://feeds.audiomeans.fr/feed/8ca7aac1-479f-471c-b3a4-8b487e552bff.xml   # Grégory Pouy
+    filtre: "^(?!\\s*\\[(moment|extrait))"
+    garder: 2
+    garder_jours: 10
+  - nom: Le Collimateur
+    rss: https://feeds.audiomeans.fr/feed/64ee3763-1a46-44c2-8640-3a69405a3ad8.xml   # Alexandre Jubelin
+    garder: 2
+    garder_jours: 7
+  - nom: Les Frappés
+    rss: https://rss.buzzsprout.com/1285967.rss   # aventure et trail, Loïc Blanchard
+    garder: 2
+    garder_jours: 10
+  - nom: Into The Wind
+    rss: https://feed.ausha.co/yv7khAlOxz6b   # marins, Sailorz
+    garder: 2
+    garder_jours: 10
+  - nom: Le Précepteur
+    rss: https://feeds.audiomeans.fr/feed/aced395e-6351-498a-9397-144bb12e80d6.xml   # Charles Robin
+    filtre: "^(?!\\s*\\[)"   # seulement les épisodes entiers
+    garder: 2
+    garder_jours: 10
+  - nom: Les Baladeurs
+    rss: https://feed.ausha.co/B6vDeTGznqD7   # récits d'aventure, Les Others
+    garder: 2
+    garder_jours: 10
+  - nom: Zack en Roue Libre
+    rss: https://feeds.acast.com/public/shows/6ab4edfc079b46c819b44608
+    garder: 2
+    garder_jours: 10
+  - nom: Storiavoce
+    rss: https://feeds.acast.com/public/shows/62c823b8f93e7c0012e9b303   # histoire
+    garder: 2
+    garder_jours: 10
 
 reglages:
   historique_par_passage: 4  # vieux épisodes nettoyés à chaque passage (podcasts « historique »)
