@@ -115,6 +115,8 @@ podcasts:
     description: "Founders, David Senra : vies d'entrepreneurs, piste française de la chaîne YouTube"
     image: https://yt3.googleusercontent.com/ytc/AIdro_lnDJvTByS2c3hwZRqo4Fd7O6iHjqEZXOLkj5h5SBT4rRc=s900-c-k-c0x00ffffff-no-rj
   - nom: Lex Fridman Podcast
+    version: 5   # refait : ses sponsors sont lus en un seul bloc de plus de 6 min, ignoré la première fois
+    pub_max_min: 15
     titres_fr: true
     rss: https://lexfridman.com/feed/podcast/   # en anglais : pas de piste française
     garder: 3

@@ -427,7 +427,7 @@ def demander_claude(prompt: str) -> str:
     return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
 
 
-def find_ads(show: str, segs: list[tuple[float, float, str]], desc: str = "") -> list[dict]:
+def find_ads(show: str, segs: list[tuple[float, float, str]], desc: str = "", max_s: int = 360) -> list[dict]:
     text = "\n".join(f"[{a:.0f}-{b:.0f}] {t}" for a, b, t in segs)
     prompt = PROMPT.format(show=show, text=text, desc=re.sub(r"<[^>]+>", " ", html.unescape(desc))[:6000])
     for attempt in range(2):  # une réponse illisible : on redemande une fois
@@ -439,8 +439,11 @@ def find_ads(show: str, segs: list[tuple[float, float, str]], desc: str = "") ->
         except ValueError:
             if attempt:
                 raise RuntimeError("réponse de Claude illisible")
-    # garde-fou : on ignore toute "pub" de plus de 6 minutes (sûrement une erreur)
-    return [a for a in ads if 0 <= float(a["debut"]) < float(a["fin"]) and float(a["fin"]) - float(a["debut"]) <= 360]
+    # garde-fou : on ignore toute "pub" de plus de 6 minutes (sûrement une erreur), sauf réglage « pub_max_min »
+    trop = [a for a in ads if float(a["fin"]) - float(a["debut"]) > max_s]
+    for a in trop:
+        log(f"  pub ignorée, trop longue ({show}) : {float(a['debut']):.0f}-{float(a['fin']):.0f} s, {a.get('resume')}")
+    return [a for a in ads if 0 <= float(a["debut"]) < float(a["fin"]) and a not in trop]
 
 
 def cut(src: Path, ads: list[dict], dst: Path) -> float:
@@ -639,7 +642,7 @@ def nettoyer(job: dict, ep: dict, state: dict) -> str:
             src = download(ep, tmp)
             reprise = r2_key("textes", f"{sl}-{hashlib.sha1(ep['id'].encode()).hexdigest()[:16]}-{MORCEAU_S}.json")
             segs = transcribe(src, reprise)
-            ads = find_ads(name, segs, ep.get("description", ""))
+            ads = find_ads(name, segs, ep.get("description", ""), int(job["show"].get("pub_max_min", 6) * 60))
             out = tmp / "propre.mp3"
             duree = cut(src, ads, out)
             coupe = sum(float(a["fin"]) - float(a["debut"]) for a in ads)
