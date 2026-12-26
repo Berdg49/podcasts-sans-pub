@@ -49,6 +49,7 @@ podcasts:
   - nom: L'After Foot
     cherche: L'After Foot RMC
     filtre: "^L.int[ée]grale de L.After Foot"   # seulement l'intégrale du soir (pas Génération After, Top, extraits)
+    garder_jours: 4   # une intégrale par soir : les vieilles ne servent plus
   - nom: Thinkerview
     rss: https://www.thinkerview.com/feed/podcast/   # flux audio officiel, évite le blocage YouTube
     relais_youtube: true   # le Mac dépose l'audio YouTube quand le flux audio est en retard
@@ -72,7 +73,8 @@ podcasts:
 
 reglages:
   historique_par_passage: 4  # vieux épisodes nettoyés à chaque passage (podcasts « historique »)
-  garder: 5              # épisodes gardés par podcast
+  garder: 5              # épisodes gardés par podcast, au minimum
+  garder_jours: 14       # et tout ce qui est sorti depuis moins de 14 jours (sinon un épisode de ta file disparaît)
   premier_passage: 1     # au tout premier passage, on ne nettoie que le dernier épisode
   jours_conservation: 0  # 0 = on n'efface plus après X jours (sinon le robot refaisait les vieux épisodes)
   en_parallele: 4        # épisodes nettoyés en même temps

@@ -223,6 +223,11 @@ def date_ts(d: str) -> float:
     return 0.0
 
 
+def recent(date: str, show: dict) -> bool:
+    """Assez récent pour rester écoutable même si le podcast en a sorti 5 autres depuis."""
+    return time.time() - date_ts(date) < show.get("garder_jours", REG.get("garder_jours", 0)) * 86400
+
+
 # ---------- traitement d'un épisode ----------
 
 def download(ep: dict, folder: Path) -> Path:
@@ -474,11 +479,13 @@ def preparer(show: dict, state: dict) -> dict | None:
         todo.sort(key=lambda e: e["source"] != "relais")  # d'abord ceux déposés par le Mac
         todo = todo[: REG.get("historique_par_passage", 4)]
     else:
-        todo = [e for e in eps[: REG["premier_passage"] if first else garder] if e["id"] not in done]
+        candidats = eps[: REG["premier_passage"]] if first else \
+            [e for n, e in enumerate(eps) if n < garder or recent(e["date"], show)]
+        todo = [e for e in candidats if e["id"] not in done]
         # un épisode plus vieux que les N déjà gardés serait effacé aussitôt, puis refait à chaque passage
         if len(st["items"]) >= garder:
             seuil = sorted((date_ts(i.get("date", "")) for i in st["items"]), reverse=True)[garder - 1]
-            todo = [e for e in todo if date_ts(e["date"]) > seuil]
+            todo = [e for e in todo if date_ts(e["date"]) > seuil or recent(e["date"], show)]
         todo.reverse()
         try:  # hébergeur qui refuse GitHub (Ausha) : prendre l'audio déposé par le Mac s'il existe
             brancher_relais(sl, todo)
@@ -552,6 +559,9 @@ def main() -> None:
             cle = f"{j['name']} | {ep['titre'][:60]}"
             if "ERREUR" in res:
                 sante["echecs"][cle] = sante["echecs"].get(cle, 0) + 1
+                if sante["echecs"][cle] >= 24 and ep["id"] in sante.get("repares", []):
+                    j["st"].setdefault("vus", []).append(ep["id"])  # réparation impossible : on arrête d'insister
+                    sante["echecs"].pop(cle)
             else:
                 sante["echecs"].pop(cle, None)
                 sante["episodes_jour"] += 1
@@ -563,9 +573,12 @@ def main() -> None:
         # on garde les N plus RÉCENTS par date de sortie (pas les derniers traités) :
         # sinon un vieil épisode retraité pousse dehors un épisode neuf et efface son audio
         st["items"].sort(key=lambda i: date_ts(i.get("date", "")), reverse=True)
-        for old in st["items"][garder:]:  # au-delà de N épisodes : on efface l'audio
+        # Au-delà de N épisodes, on n'efface que les vieux : un extrait par jour poussait dehors
+        # l'interview encore dans la file d'écoute (« fichier indisponible » dans Pocket Casts).
+        vieux = [i for i in st["items"][garder:] if not recent(i.get("date", ""), j["show"])]
+        for old in vieux:
             s3.delete_object(Bucket=BUCKET, Key=old["cle"])
-        st["items"] = st["items"][:garder]
+        st["items"] = [i for i in st["items"] if i not in vieux]
         imgs = {e["id"]: e.get("image") for e in j["eps"] if e.get("image")}
         for i in st["items"]:  # pochette propre à chaque épisode, comme sur Spotify
             if imgs.get(i["guid"]):
@@ -581,12 +594,15 @@ def main() -> None:
     # ---------- alertes : lues chaque matin par Claude, qui prévient Bertrand dans le fil podcasts ----------
     alertes = [f"Flux illisible depuis {n} passages : {k}" for k, n in sante["lecture"].items() if n >= 8]
     alertes += [f"Épisode en échec {n} fois : {k}" for k, n in sante["echecs"].items() if n >= 24]
+    octets = sum(i["taille"] for j in jobs if j["ok"] for i in j["st"]["items"])
+    if octets > 9.3e9:  # Cloudflare R2 : gratuit jusqu'à 10 Go
+        alertes.append(f"Stockage : {octets / 1e9:.1f} Go sur 10 gratuits, baisser garder_jours")
     if bloque:
         alertes.append(f"Frein : déjà {sante['episodes_jour']} épisodes nettoyés aujourd'hui, boucle ?")
     if time.time() - sante.get("controle_ts", 0) > 3600:  # une fois par heure
         try:
             bilan = controle(jobs, sante)
-            ecrire_boite("controle.json", {**bilan, "alertes": alertes})
+            ecrire_boite("controle.json", {**bilan, "alertes": alertes, "stockage_go": round(octets / 1e9, 2)})
             sante["controle_ts"] = time.time()
             log(f"Contrôle : {len(bilan['manquants'])} manquant(s), {len(bilan['reparations'])} réparation(s)")
         except Exception as e:
@@ -669,8 +685,10 @@ def controle(jobs: list[dict], sante: dict) -> dict:
         dates = sorted((date_ts(i["date"]) for i in st["items"]), reverse=True)
         seuil = dates[garder - 1] if len(dates) >= garder else 0
         la = {i["guid"] for i in st["items"]}
-        for e in j["eps"][:garder]:
-            if e["id"] in la or not attendu(e["date"]) or date_ts(e["date"]) <= seuil:
+        for n, e in enumerate(j["eps"]):
+            if e["id"] in la or not attendu(e["date"]):
+                continue
+            if not recent(e["date"], j["show"]) and (n >= garder or date_ts(e["date"]) <= seuil):
                 continue
             if any(m["titre"] == e["titre"] and m["podcast"] == j["name"] for m in manquants):
                 continue
@@ -679,7 +697,9 @@ def controle(jobs: list[dict], sante: dict) -> dict:
             if e["id"] in st.get("vus", []):
                 refaire(st, e["id"], f"{j['name']} : {e['titre'][:60]}")
         for v in mac.get("videos", []):  # sorties YouTube vues par le Mac (GitHub ne peut pas les voir)
-            if v["slug"] != sl or not attendu(v["date"]) or date_ts(v["date"]) <= seuil:
+            if v["slug"] != sl or not attendu(v["date"]):
+                continue
+            if not recent(v["date"], j["show"]) and date_ts(v["date"]) <= seuil:
                 continue
             if "yt:" + v["id"] in la or any(meme_episode(v["titre"], i["titre"]) for i in st["items"]):
                 continue
