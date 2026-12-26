@@ -232,10 +232,22 @@ def recent(date: str, show: dict) -> bool:
 JOURS = {"max": 14}
 
 
-def frein_stockage(state: dict, sante: dict) -> float:
+def lire_doublage() -> dict:
+    """Mémoire du doublage français (doublage.py), écrite par un autre passage."""
+    try:
+        return json.loads(s3.get_object(Bucket=BUCKET, Key=r2_key("doublage.json"))["Body"].read())
+    except Exception:
+        return {}
+
+
+def poids_doublage(d: dict) -> int:
+    return sum(i["taille"] for p in d.get("podcasts", {}).values() for i in p.get("items", []))
+
+
+def frein_stockage(state: dict, sante: dict, autres: int = 0) -> float:
     """R2 est gratuit jusqu'à 10 Go : près de la limite, on garde moins de jours (jamais sous 4).
     Le minimum de N épisodes par podcast reste toujours en place."""
-    octets = sum(i["taille"] for k, v in state.items() if not k.startswith("_") for i in v.get("items", []))
+    octets = sum(i["taille"] for k, v in state.items() if not k.startswith("_") for i in v.get("items", [])) + autres
     jours = sante.get("jours_max", 14)
     if octets > 9.0e9:
         jours = max(4, jours - 1)  # un jour de moins à chaque passage, jusqu'à repasser dessous
@@ -300,7 +312,7 @@ def transcribe_fast(path: Path) -> list[tuple[float, float, str]]:
     out = []
     for i, f in enumerate(sorted(tmp.glob("m*.mp3"))):
         offset = i * chunk
-        for attempt in range(4):
+        for attempt in range(REG.get("essais_transcription", 4)):
             r = requests.post(GROQ_URL, timeout=300,
                               headers={"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"},
                               files={"file": (f.name, f.read_bytes(), "audio/mpeg")},
@@ -400,7 +412,7 @@ def cut(src: Path, ads: list[dict], dst: Path) -> float:
 
 # ---------- flux RSS privé ----------
 
-def write_feed(show_slug: str, meta: dict, items: list[dict]) -> None:
+def write_feed(show_slug: str, meta: dict, items: list[dict], suffixe: str = " (sans pub)") -> None:
     esc = html.escape
     body = "".join(f"""
   <item>
@@ -415,7 +427,7 @@ def write_feed(show_slug: str, meta: dict, items: list[dict]) -> None:
     xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
 <channel>
-  <title>{esc(meta['titre'])} (sans pub)</title>
+  <title>{esc(meta['titre'])}{suffixe}</title>
   <description>{esc(meta['description'][:4000])}</description>
   <link>{PUBLIC_BASE}</link>
   <language>fr</language>
@@ -556,7 +568,8 @@ def nettoyer(job: dict, ep: dict, state: dict) -> str:
 def main() -> None:
     state = load_state()
     sante = state.setdefault("_sante", {"lecture": {}, "echecs": {}, "jour": "", "episodes_jour": 0})
-    frein_stockage(state, sante)
+    doublage = lire_doublage()
+    frein_stockage(state, sante, poids_doublage(doublage))
     with ThreadPoolExecutor(8) as pool:  # lire les 30 flux en même temps
         jobs = list(pool.map(lambda sh: preparer(sh, state), CONFIG["podcasts"]))
     for j in jobs:
@@ -614,7 +627,10 @@ def main() -> None:
     # ---------- alertes : lues chaque matin par Claude, qui prévient Bertrand dans le fil podcasts ----------
     alertes = [f"Flux illisible depuis {n} passages : {k}" for k, n in sante["lecture"].items() if n >= 8]
     alertes += [f"Épisode en échec {n} fois : {k}" for k, n in sante["echecs"].items() if n >= 24]
-    octets = sum(i["taille"] for j in jobs if j["ok"] for i in j["st"]["items"])
+    octets = sum(i["taille"] for j in jobs if j["ok"] for i in j["st"]["items"]) + poids_doublage(doublage)
+    alertes += doublage.get("alertes", [])
+    if CONFIG.get("doublages") and time.time() - doublage.get("vu_le", time.time()) > 24 * 3600:
+        alertes.append("Doublage français arrêté depuis plus de 24 h")
     if octets > 9.3e9:  # Cloudflare R2 : gratuit jusqu'à 10 Go
         alertes.append(f"Stockage : {octets / 1e9:.1f} Go sur 10 gratuits, baisser garder_jours")
     if bloque:

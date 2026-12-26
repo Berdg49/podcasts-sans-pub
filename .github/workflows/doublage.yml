@@ -1,50 +1,51 @@
-name: Essai doublage
+name: Doublage français
 
 on:
-  workflow_dispatch:
-    inputs:
-      rss:
-        description: Flux du podcast anglais
-        default: https://feeds.transistor.fm/acquired
-      minutes:
-        description: Durée de l'extrait
-        default: "8"
+  schedule:
+    - cron: "23 * * * *"   # un épisode à la fois, une fois par heure au plus
+  workflow_dispatch: {}
 
 permissions:
-  contents: write   # déposer l'essai dans la boîte privée
+  contents: read
+
+concurrency:
+  group: doublage          # à part du robot : un doublage de 2 h ne bloque pas les podcasts français
+  cancel-in-progress: false
+
+env:
+  ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+  CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+  GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+  R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL }}
+  FEED_SECRET: ${{ secrets.FEED_SECRET }}
 
 jobs:
   doubler:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: bash ci/outils.sh
-      - run: pip install -q -r requirements.txt scipy pocket-tts 'tokenizers<0.23' --extra-index-url https://download.pytorch.org/whl/cpu
-      - run: npm install -g --silent @anthropic-ai/claude-code
-      - name: Doubler l'extrait
-        env:
-          RSS: ${{ inputs.rss }}
-          MINUTES: ${{ inputs.minutes }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL }}
-          FEED_SECRET: ${{ secrets.FEED_SECRET }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python doublage.py "$RSS" "$MINUTES" essai-doublage.mp3
-      - name: Déposer dans la boîte privée
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - name: Y a-t-il un épisode à doubler ?
+        id: quoi
+        run: python doublage.py quoi
+      - name: Outils (son, voix, Claude)
+        id: outils
+        if: steps.quoi.outputs.reste != '0'
+        continue-on-error: true   # panne passagère : on repasse dans une heure, sans mail
+        timeout-minutes: 20
         run: |
-          id=$(curl -sf -H "Authorization: Bearer $GITHUB_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=50" | python -c "import json,sys;print(next(r['id'] for r in json.load(sys.stdin) if r['tag_name']=='relais-youtube'))")
-          for f in essai-doublage.mp3 essai-doublage.json; do
-            curl -sf -o /dev/null -H "Authorization: Bearer $GITHUB_TOKEN" -H "Content-Type: application/octet-stream" --data-binary "@$f" "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$GITHUB_RUN_ID-$f"
-          done
+          bash ci/outils.sh
+          pip install -q scipy pocket-tts 'tokenizers<0.23' --extra-index-url https://download.pytorch.org/whl/cpu
+          for i in 1 2 3; do timeout 90 npm install -g --silent @anthropic-ai/claude-code && exit 0; sleep 5; done; exit 1
+      - name: Doubler un épisode
+        if: steps.quoi.outputs.reste != '0' && steps.outils.outcome == 'success'
+        run: python doublage.py

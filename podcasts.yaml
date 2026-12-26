@@ -114,6 +114,22 @@ podcasts:
     garder: 2
     garder_jours: 10
 
+# ---------- 26 déc : podcasts anglais doublés en français (doublage.py, voix de synthèse) ----------
+doublages:
+  - nom: Founders FR
+    rss: https://feeds.megaphone.fm/DSLLC6297708582   # David Senra, biographies d'entrepreneurs
+    indice: "Presque toujours une seule personne : David Senra (homme), qui raconte et lit des citations avec la même voix."
+    garder: 4
+  - nom: Acquired FR
+    rss: https://feeds.transistor.fm/acquired
+    indice: "Les deux animateurs sont Ben Gilbert (homme) et David Rosenthal (homme)."
+    garder: 2
+  - nom: Diary of a CEO FR
+    rss: https://rss2.flightcast.com/xmsftuzjjykcmqwolaqn6mdn
+    indice: "L'animateur est Steven Bartlett (homme). Il reçoit le plus souvent un seul invité."
+    filtre: "^(?!.*(most replayed|\\bmoment\\b))"   # pas les extraits rediffusés
+    garder: 3
+
 reglages:
   historique_par_passage: 4  # vieux épisodes nettoyés à chaque passage (podcasts « historique »)
   garder: 5              # épisodes gardés par podcast, au minimum
