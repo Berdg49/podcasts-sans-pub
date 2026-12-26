@@ -509,9 +509,11 @@ def traduire_titres(show: dict, items: list[dict]) -> None:
 
 def write_feed(show_slug: str, meta: dict, items: list[dict]) -> None:
     esc = html.escape
+    # titre traduit mais audio en anglais : on le dit dans le titre, sinon on croit l'épisode en français
+    anglais = any(p.get("audio_anglais") and slug(p["nom"]) == show_slug for p in CONFIG["podcasts"])
     body = "".join(f"""
   <item>
-    <title>{esc(i.get('titre_fr') or i['titre'])}</title>
+    <title>{'[EN] ' if anglais and not i['guid'].startswith('yt:') else ''}{esc(i.get('titre_fr') or i['titre'])}</title>
     <description>{esc(i['description'][:4000])}</description>
     <guid isPermaLink="false">{esc(i['guid'])}</guid>
     <pubDate>{esc(i['date'])}</pubDate>
