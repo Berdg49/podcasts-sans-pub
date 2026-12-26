@@ -608,6 +608,7 @@ def nettoyer(job: dict, ep: dict, state: dict) -> str:
                 vus.append(ep["id"])
                 del vus[:-1000]
             save_state(state)  # on sauvegarde après chaque épisode
+            write_feed(sl, job["meta"], sorted(st["items"], key=lambda i: date_ts(i["date"]), reverse=True))  # en ligne tout de suite
         if ep["source"] == "relais":
             relais_delete(ep)
         return f"  -> {titre}\n     {len(ads)} pub(s) coupée(s), {coupe/60:.1f} min retirées"
