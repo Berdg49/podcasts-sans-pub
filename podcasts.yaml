@@ -104,6 +104,7 @@ podcasts:
     garder_jours: 10
   # ---------- 26 déc : anglais en français, piste doublée publiée sur YouTube (le Mac la dépose) ----------
   - nom: Diary of a CEO en français
+    vitesse: 0.95   # 29 déc : doublage trop rapide, calé sur de vrais podcasts français (voir ci/mesure_debit.py)
     titres_fr: true
     type: relais
     relais_youtube: true
@@ -112,6 +113,7 @@ podcasts:
     description: "The Diary Of A CEO, Steven Bartlett : piste française de la chaîne YouTube"
     image: https://yt3.googleusercontent.com/JHCZDz37bsTmwoE1o4LEodF5vhsHfk29kCEauDTFr27-7hHXsHHvvWGzcG77v32ERrkpfInkGQ=s900-c-k-c0x00ffffff-no-rj
   - nom: Founders en français
+    vitesse: 0.82   # 29 déc : doublage trop rapide, calé sur de vrais podcasts français (voir ci/mesure_debit.py)
     titres_fr: true
     type: relais
     relais_youtube: true
@@ -128,6 +130,7 @@ podcasts:
     description: "Lex Fridman : seulement les entretiens qu'il a fait doubler en français"
     image: https://lexfridman.com/wordpress/wp-content/uploads/powerpress/lex_fridman_podcast_cover_3000.jpg
   - nom: "David Senra en français"
+    vitesse: 0.82   # 29 déc : doublage trop rapide, calé sur de vrais podcasts français (voir ci/mesure_debit.py)
     titres_fr: true
     type: relais
     relais_youtube: true
@@ -136,6 +139,7 @@ podcasts:
     description: "David Senra interviewe les grands bâtisseurs, piste française de la chaîne YouTube"
     image: https://yt3.googleusercontent.com/2yUUt7GiVvaIvJFypoy-IjPbfwpe9dfYlYfr0mI03b3BYN6MqJGbdFpNgdDbYH4F3uuB5aYmpg=s900-c-k-c0x00ffffff-no-rj
   - nom: "Dwarkesh Podcast en français"
+    vitesse: 0.80   # 29 déc : doublage trop rapide, calé sur de vrais podcasts français (voir ci/mesure_debit.py)
     titres_fr: true
     type: relais
     relais_youtube: true
@@ -144,6 +148,7 @@ podcasts:
     description: "Dwarkesh Patel : entretiens de fond sur l'IA, piste française de la chaîne YouTube"
     image: https://yt3.googleusercontent.com/lG-z7sTfhFIW2Ne1oXMHvXMXyZSaA02_I17gUel0GAEj7OypsSHQ7PE91Vp4bTbpm3PTIAWJdko=s900-c-k-c0x00ffffff-no-rj
   - nom: "20VC en français"
+    vitesse: 0.80   # 29 déc : doublage trop rapide, calé sur de vrais podcasts français (voir ci/mesure_debit.py)
     titres_fr: true
     type: relais
     relais_youtube: true
@@ -152,6 +157,7 @@ podcasts:
     description: "Harry Stebbings : investisseurs et fondateurs, piste française de la chaîne YouTube"
     image: https://yt3.googleusercontent.com/Du3wg7EZp9LaKFfVcOuKbEn0xFPryiiQgGQ9sJ9u11UCOmAAhp_5g9x9w1Fux5ijjfqb0COq=s900-c-k-c0x00ffffff-no-rj
   - nom: "Lenny's Podcast en français"
+    vitesse: 0.80   # 29 déc : doublage trop rapide, calé sur de vrais podcasts français (voir ci/mesure_debit.py)
     titres_fr: true
     type: relais
     relais_youtube: true

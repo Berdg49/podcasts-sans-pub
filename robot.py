@@ -451,7 +451,7 @@ def find_ads(show: str, segs: list[tuple[float, float, str]], desc: str = "", ma
     return [a for a in ads if 0 <= float(a["debut"]) < float(a["fin"]) and a not in trop]
 
 
-def cut(src: Path, ads: list[dict], dst: Path) -> float:
+def cut(src: Path, ads: list[dict], dst: Path, vitesse: float = 1) -> float:
     dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
                                 "-of", "csv=p=0", str(src)], capture_output=True, text=True).stdout)
     keep, cursor = [], 0.0
@@ -464,9 +464,42 @@ def cut(src: Path, ads: list[dict], dst: Path) -> float:
         keep.append((cursor, dur))
     sel = "+".join(f"between(t,{s:.2f},{e:.2f})" for s, e in keep) or "1"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
-                    "-af", f"aselect='{sel}',asetpts=N/SR/TB",
+                    "-af", f"aselect='{sel}',asetpts=N/SR/TB" + (f",atempo={vitesse}" if vitesse != 1 else ""),
                     "-ac", "1", "-b:a", "64k", str(dst)], check=True)
-    return sum(e - s for s, e in keep)
+    return sum(e - s for s, e in keep) / vitesse
+
+
+def ralentir(jobs: list[dict], state: dict) -> None:
+    """« vitesse » dans podcasts.yaml : les épisodes déjà en ligne sont remis au bon débit, une seule fois.
+    Même adresse : un épisode dans la file d'écoute reste lisible."""
+    def un(tache: tuple[dict, dict]) -> str:
+        job, item = tache
+        cible = job["show"].get("vitesse", 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            src, out = Path(tmp) / "avant.mp3", Path(tmp) / "apres.mp3"
+            # vitesse notée aussi sur le fichier : un passage coupé au milieu ne ralentit jamais deux fois
+            faite = s3.head_object(Bucket=BUCKET, Key=item["cle"]).get("Metadata", {}).get("vitesse")
+            actuelle = float(faite or item.get("vitesse", 1))
+            s3.download_file(BUCKET, item["cle"], str(src))
+            if actuelle == cible:
+                out, duree = src, cut(src, [], out)
+            else:
+                duree = cut(src, [], out, round(cible / actuelle, 4))
+                s3.upload_file(str(out), BUCKET, item["cle"],
+                               ExtraArgs={"ContentType": "audio/mpeg", "Metadata": {"vitesse": str(cible)}})
+            with LOCK:  # taille et durée notées aussitôt : sinon le contrôle croirait l'audio abîmé
+                item.update(vitesse=cible, taille=out.stat().st_size, duree=duree)
+                save_state(state)
+        return f"  vitesse {cible} : {item['titre'][:60]}"
+
+    a_faire = [(j, i) for j in jobs if j["ok"] for i in j["st"]["items"]
+               if i.get("vitesse", 1) != j["show"].get("vitesse", 1)]
+    with ThreadPoolExecutor(4) as pool:
+        for t, f in [(t, pool.submit(un, t)) for t in a_faire]:
+            try:
+                log(f.result())
+            except Exception as e:  # on réessaie au passage suivant
+                log(f"  ERREUR vitesse ({t[1]['titre'][:60]}) : {e}")
 
 
 # ---------- titres anglais traduits en français ----------
@@ -651,10 +684,12 @@ def nettoyer(job: dict, ep: dict, state: dict) -> str:
             segs = transcribe(src, reprise)
             ads = find_ads(name, segs, ep.get("description", ""), int(job["show"].get("pub_max_min", 6) * 60))
             out = tmp / "propre.mp3"
-            duree = cut(src, ads, out)
+            vitesse = job["show"].get("vitesse", 1)
+            duree = cut(src, ads, out, vitesse)
             coupe = sum(float(a["fin"]) - float(a["debut"]) for a in ads)
             key = r2_key("audio", sl, hashlib.sha1(ep["id"].encode()).hexdigest()[:16] + ".mp3")
-            s3.upload_file(str(out), BUCKET, key, ExtraArgs={"ContentType": "audio/mpeg"})
+            s3.upload_file(str(out), BUCKET, key,
+                           ExtraArgs={"ContentType": "audio/mpeg", "Metadata": {"vitesse": str(vitesse)}})
             taille = out.stat().st_size
         s3.delete_object(Bucket=BUCKET, Key=reprise)
         nouveau = {"titre": ep["titre"]}
@@ -667,7 +702,7 @@ def nettoyer(job: dict, ep: dict, state: dict) -> str:
             st["items"].insert(0, {"v": job["show"].get("version", VERSION),
                 "guid": ep["id"], **nouveau, "description": ep["description"],
                 "date": ep["date"], "url": f"{PUBLIC_BASE}/{key}", "cle": key,
-                "taille": taille, "duree": duree,
+                "taille": taille, "duree": duree, "vitesse": vitesse,
                 "pubs": ads, "source": ep["source"],
                 "traite_le": datetime.now(timezone.utc).isoformat()})
             vus = st.setdefault("vus", [])
@@ -750,6 +785,7 @@ def main() -> None:
     for j in jobs:  # rattrape les titres pas encore traduits
         if j["ok"]:
             traduire_titres(j["show"], j["st"]["items"])
+    ralentir(jobs, state)
     with ThreadPoolExecutor(8) as pool:  # écrire les 30 flux en même temps
         list(pool.map(lambda j: write_feed(j["sl"], j["meta"], j["st"]["items"]), [j for j in jobs if j["ok"]]))
     purger_retires(state)
