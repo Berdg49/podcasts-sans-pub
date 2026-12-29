@@ -1,0 +1,22 @@
+name: Vérifier la clé des voix
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [claude/project-thread-a7sq2u]
+    paths: [ci/verif_voix.py]
+
+permissions:
+  contents: write   # déposer le bilan dans la release brouillon « relais-youtube »
+
+jobs:
+  verif:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q requests
+      - run: python ci/verif_voix.py
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
