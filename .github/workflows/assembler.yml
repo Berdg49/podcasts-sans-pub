@@ -1,0 +1,26 @@
+name: Assembler un dialogue
+
+on:
+  workflow_dispatch:
+    inputs:
+      commande:
+        description: "Morceaux, titre et podcast, en JSON (jamais affiché)"
+        required: true
+
+permissions:
+  contents: write   # déposer l'audio dans la release brouillon « relais-youtube »
+
+concurrency:
+  group: assembler
+
+jobs:
+  assembler:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash ci/outils.sh
+      - run: pip install -q requests numpy
+      - run: python ci/assembler.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
