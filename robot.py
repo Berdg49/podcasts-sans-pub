@@ -184,7 +184,7 @@ def episodes_from_relais(show_slug: str) -> list[dict]:
         info = requests.get(a["url"], headers={**GH, "Accept": "application/octet-stream"}, timeout=60).json()
         eps.append({"id": "yt:" + info["id"], "titre": info["titre"], "description": info.get("description", ""),
                     "date": info["date"], "audio": mp3["url"], "image": info.get("image", ""),
-                    "source": "relais", "assets": [a["id"], mp3["id"]]})
+                    "source": "relais", "sans_pub": info.get("sans_pub", False), "assets": [a["id"], mp3["id"]]})
     return eps
 
 
@@ -681,11 +681,16 @@ def nettoyer(job: dict, ep: dict, state: dict) -> str:
             tmp = Path(tmp)
             src = download(ep, tmp)
             reprise = r2_key("textes", f"{sl}-{hashlib.sha1(ep['id'].encode()).hexdigest()[:16]}-{MORCEAU_S}.json")
-            segs = transcribe(src, reprise)
-            ads = find_ads(name, segs, ep.get("description", ""), int(job["show"].get("pub_max_min", 6) * 60))
+            if ep.get("sans_pub"):  # épisode fabriqué par nous (ci/assembler.py) : rien à couper
+                ads = []
+            else:
+                segs = transcribe(src, reprise)
+                ads = find_ads(name, segs, ep.get("description", ""), int(job["show"].get("pub_max_min", 6) * 60))
             out = tmp / "propre.mp3"
             vitesse = job["show"].get("vitesse", 1)
             duree = cut(src, ads, out, vitesse)
+            if ep.get("sans_pub"):  # on garde l'original en stéréo, à sa vitesse (cut sert ici à lire la durée)
+                out, duree = src, duree * vitesse
             coupe = sum(float(a["fin"]) - float(a["debut"]) for a in ads)
             key = r2_key("audio", sl, hashlib.sha1(ep["id"].encode()).hexdigest()[:16] + ".mp3")
             s3.upload_file(str(out), BUCKET, key,
