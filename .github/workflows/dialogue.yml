@@ -1,0 +1,26 @@
+name: Fabriquer un dialogue
+
+on:
+  workflow_dispatch:
+    inputs:
+      commande:
+        description: "Texte, voix et plafond, en JSON (jamais affiché)"
+        required: true
+
+permissions:
+  contents: write   # déposer l'audio dans la release brouillon « relais-youtube »
+
+concurrency:
+  group: dialogue   # jamais deux fabrications à la fois : pas de double dépense
+
+jobs:
+  dialogue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q requests
+      - run: python ci/dialogue.py
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
