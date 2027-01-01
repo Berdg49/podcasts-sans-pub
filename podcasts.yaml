@@ -128,6 +128,13 @@ podcasts:
     garder: 20   # rares et sans date de péremption
     description: "Lex Fridman : seulement les entretiens qu'il a fait doubler en français"
     image: https://lexfridman.com/wordpress/wp-content/uploads/powerpress/lex_fridman_podcast_cover_3000.jpg
+  - nom: Podcasts anglais joués en français
+    type: relais   # résumés joués, déposés par assembler.yml : un seul flux pour tous les podcasts sans piste française
+    relais_youtube: true
+    seulement_mac: true
+    garder: 20
+    description: "Résumés joués en français par des voix artificielles, écrits par Claude d'après des podcasts en anglais"
+    image: https://raw.githubusercontent.com/Berdg49/podcasts-sans-pub/main/images/joues-en-francais.jpg
   - nom: "David Senra en français"
     vitesse: 0.92   # 30 déc : 0.80 était trop lent à l’oreille, français rapide préféré
     titres_fr: true
